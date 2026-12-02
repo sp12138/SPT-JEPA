@@ -33,7 +33,7 @@ PushT 闭环成功率如下，均为训练种子 1–3 的平均百分比。每�
 | 标准 9.96M | 52.7 | 65.3 | 66.4 | 65.1 | 65.3 |
 | 质量加权 1.72M | 37.8 | 76.9 | 77.3 | 76.2 | 74.2 |
 | 质量加权 4.05M | 33.3 | 71.6 | 74.7 | 74.7 | 75.8 |
-| 质量加权 9.96M | 10.2 | 70.9 | 75.3 | 73.6 | — |
+| 质量加权 9.96M | 10.2 | 70.9 | 75.3 | 73.6 | 76.4 |
 | 并联 2 × 4.05M | 63.1 | 74.9 | 75.3 | 75.6 | 77.8 |
 | 并联 4 × 4.05M | 62.7 | 73.1 | 75.1 | 76.7 | 78.2 |
 
@@ -150,4 +150,4 @@ python "$src/score_mpc.py" pusht "$run/training/pusht/mass-l-seed1/step-050000" 
 
 用 s、m、l 选择标准模型，slow 选择本地基线。质量加权区域数比较对应 cells8、mass-m、cells64。将 --until 设为 100000 可从同一次完整存档继续。并联实验中使用 m 和相同的数据种子，分别训练 --member 0、1、2、3，从成员 0 的检查点运行 score_mpc.py --members 1、2、4。TwoRoom 把文件放在 data/hardtasks-v1/tworoom/tworoom.h5，运行 prepare_room.py，将锁定的 stable-worldmodel 和 CLEAR-LeWM 加入 PYTHONPATH 后运行 register_room.py。两任务的案例脚本均支持 --fresh 和 --sealed，须先建立前面的面板。同名检查点、训练标识及原始逐例输出归档于项目内 runs/geometry_paper_compare/ 的 training、training-long、results、confirmation、sealed 和 perturbation 子目录。
 
-数据截点为北京时间 2026-12-02 20:53。表格只收录截点前的完整闭环评测。
+数据截点为北京时间 2026-12-02 20:59。表格只收录截点前的完整闭环评测。
