@@ -1,4 +1,4 @@
-"""Choose 150 distinct held-out crossing episodes from the registered TwoRoom split."""
+"""Choose 150 distinct held-out crossing windows from the registered TwoRoom split."""
 
 import hashlib, json
 import numpy as np
@@ -50,19 +50,29 @@ def main():
     print(
         "eligible distinct episodes", len(eligible), "windows", len(starts), flush=True
     )
-    if len(eligible) < 150:
-        raise ValueError("Insufficient eligible unique trajectories")
+    if len(starts) < 150:
+        raise ValueError("Insufficient unique eligible start-goal pairs")
     rng = np.random.default_rng(832790)
-    chosen = rng.choice(eligible, 150, replace=False)
+    remaining = {
+        int(ep): list(map(int, rng.permutation(starts[episodes[starts] == ep])))
+        for ep in eligible
+    }
+    # Use every eligible physical episode before drawing a second window from it.
+    ordered = []
+    while len(ordered) < 150:
+        available = [ep for ep, rows in remaining.items() if rows]
+        for ep in rng.permutation(available):
+            ordered.append((int(ep), remaining[int(ep)].pop()))
+            if len(ordered) == 150:
+                break
+    assert len(set(ordered)) == 150
     for j, seed in enumerate((42, 43, 44)):
-        group = chosen[50 * j : 50 * j + 50]
         cases = []
-        for i, ep in enumerate(group):
-            row = int(rng.choice(starts[episodes[starts] == ep]))
+        for i, (ep, row) in enumerate(ordered[50 * j : 50 * j + 50]):
             cases.append(
                 dict(
                     case=i,
-                    episode=int(ep),
+                    episode=ep,
                     start_step=int(steps[row]),
                     reset_seed=seed * 1000 + i,
                     start_state=tab["pos_agent"][row].tolist(),
