@@ -1,0 +1,195 @@
+{
+  "schema_version": 1,
+  "updated": "2026-12-02",
+  "scope": "Best-established settings within named protocols.",
+  "entries": {
+    "matched_pusht_tworoom_mass_weighted": {
+      "scope": "Offline single-task RGB planning on the DINO-WM PushT val set and the held-out LeWM TwoRoom cross-room subset.",
+      "core": "experiments/geometry_comparison/fit_matched.py TASK mass-l SEED --until 50000",
+      "parameters": 9959005,
+      "training": "Randomly initialized per task and seed. Batch 32, four RGB frames, stride 5, 50,000 optimizer updates. A sample-local trainable appearance field, mass-weighted Fourier readout and action-conditioned latent predictor. No pretrained components, inverse action targets, pixel decoder, privileged state or batch regularization.",
+      "scoring": "CEM 200 candidates, 30 elites, 30 rounds; 5-frame horizon, replan every 5 env steps, time limit 100. Native DINO-WM joint position and angle criteria for PushT; legal swept-disc crossing and goal-side distance for TwoRoom.",
+      "data": {
+        "pusht": "jepa-agent/pusht_dinowm_noise@99d32dd014517bbdfa97ec115174cf13bca31985, all five phases",
+        "tworoom": "quentinll/lewm-tworooms, partition seed 20261030, 9000/500/500"
+      },
+      "results": {
+        "pusht": {
+          "main": {
+            "train_seeds": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ],
+            "successes": [
+              114,
+              109,
+              116,
+              115,
+              110,
+              122
+            ],
+            "trials_per_seed": 150
+          },
+          "fresh": {
+            "train_seeds": [
+              4,
+              5,
+              6
+            ],
+            "successes": [
+              120,
+              126,
+              133
+            ],
+            "trials_per_seed": 150
+          },
+          "second_confirmation": {
+            "train_seeds": [
+              1,
+              2,
+              3
+            ],
+            "successes": [
+              125,
+              113,
+              120
+            ],
+            "trials_per_seed": 150
+          }
+        },
+        "tworoom": {
+          "main": {
+            "train_seeds": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ],
+            "successes": [
+              150,
+              150,
+              150,
+              150,
+              150,
+              150
+            ],
+            "trials_per_seed": 150
+          },
+          "fresh": {
+            "train_seeds": [
+              4,
+              5,
+              6
+            ],
+            "successes": [
+              149,
+              149,
+              149
+            ],
+            "trials_per_seed": 150
+          },
+          "second_confirmation": {
+            "train_seeds": [
+              1,
+              2,
+              3
+            ],
+            "successes": [
+              150,
+              150,
+              150
+            ],
+            "trials_per_seed": 150
+          }
+        }
+      },
+      "limits": "Reconstructed paper protocol. Local baseline does not recover the published 87.3% PushT. Primary 150 PushT attempts come from 21 source trajectories. Training time and model size do not improve uniformly. TwoRoom is an extension absent from the paper.",
+      "report": "docs/geometry-planning-comparison.md",
+      "archive": "runs/geometry_paper_compare",
+      "source": "experiments/geometry_comparison"
+    },
+    "matched_pusht_tworoom_region_resolution": {
+      "scope": "Scratch mass-weighted spatial observer. Fixed 32-channel visual hidden width and 448-unit dynamics hidden width. Vary 8, 27 and 64 visual regions to measure representation resolution.",
+      "core": "experiments/geometry_comparison/fit_matched.py TASK cells64 SEED --until 50000",
+      "parameters": 6243616,
+      "training": "From scratch, same batch of 32 four-frame windows across region counts and seeds are paired. The variable observed prefix predicts the remaining factual frames using the executed controls. The Euclidean metric weights each conditional field by sqrt of its current image mass.",
+      "scoring": "CEM 200 candidates, 30 elites, 30 rounds; 5-frame horizon, replan every 5 env steps, time limit 100. Native DINO-WM joint position and angle criteria for PushT; legal swept-disc crossing and goal-side distance for TwoRoom.",
+      "data": {
+        "pusht": "jepa-agent/pusht_dinowm_noise@99d32dd014517bbdfa97ec115174cf13bca31985, all five phases",
+        "tworoom": "quentinll/lewm-tworooms, partition seed 20261030, 9000/500/500"
+      },
+      "results": {
+        "pusht": {
+          "main": {
+            "train_seeds": [
+              1,
+              2,
+              3
+            ],
+            "successes": [
+              121,
+              116,
+              117
+            ],
+            "trials_per_seed": 150
+          },
+          "fresh": {
+            "train_seeds": [],
+            "successes": [],
+            "trials_per_seed": 150
+          },
+          "second_confirmation": {
+            "train_seeds": [
+              1,
+              2,
+              3
+            ],
+            "successes": [
+              119,
+              119,
+              122
+            ],
+            "trials_per_seed": 150
+          }
+        },
+        "tworoom": {
+          "main": {
+            "train_seeds": [],
+            "successes": [],
+            "trials_per_seed": 150
+          },
+          "fresh": {
+            "train_seeds": [],
+            "successes": [],
+            "trials_per_seed": 150
+          },
+          "second_confirmation": {
+            "train_seeds": [],
+            "successes": [],
+            "trials_per_seed": 150
+          }
+        }
+      },
+      "limits": "Reconstructed paper protocol. Local baseline does not recover the published 87.3% PushT. Primary 150 PushT attempts come from 21 source trajectories. Training time and model size do not improve uniformly. TwoRoom is an extension absent from the paper.",
+      "report": "docs/geometry-planning-comparison.md",
+      "archive": "runs/geometry_paper_compare",
+      "source": "experiments/geometry_comparison",
+      "regions": [
+        8,
+        27,
+        64
+      ],
+      "trainable_parameters": [
+        2926232,
+        4051773,
+        6243616
+      ]
+    }
+  }
+}

@@ -115,9 +115,9 @@ def draw(data, output):
             "counts",
         ),
         (
-            "C   PushT   ·   independent parallel observers",
+            "C   PushT   ·   number of visual regions",
             push,
-            ["m", "views2", "views4"],
+            ["cells8", "mass-m", "cells64"],
             "counts",
         ),
         ("D   TwoRoom   ·   time to reach the goal", room, ["s", "m", "l"], "steps"),
@@ -154,7 +154,7 @@ def draw(data, output):
         sizes = (
             ("1.72M", "4.05M", "9.96M")
             if i != 2
-            else ("1 × 4.05M", "2 × 4.05M", "4 × 4.05M")
+            else ("8 · 2.93M", "27 · 4.05M", "64 · 6.24M")
         )
         handles = [
             Line2D([0], [0], color=c, lw=2, marker="o", ms=3.5, label=s)
