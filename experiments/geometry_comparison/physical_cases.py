@@ -1,6 +1,9 @@
 """Protected simulators and fixed pairs. The learner never imports this module."""
 
+import argparse
+import hashlib
 import importlib.util
+import json
 import sys
 from dataclasses import replace
 from types import SimpleNamespace
@@ -89,7 +92,8 @@ class RoomCase:
         self.env.close()
 
 
-def register():
+def register(fresh=False, sealed=False):
+    fresh = fresh or sealed
     import random
     from prepare_push import write_json
 
@@ -97,7 +101,8 @@ def register():
     out = STUDY / "panels"
     out.mkdir(exist_ok=True)
     assert all(not p.is_symlink() for p in (out, *out.parents))
-    if all((out / f"pusht-{s}.json").exists() for s in (42, 43, 44)):
+    seeds = (208, 209, 210) if sealed else ((105, 106, 107) if fresh else (42, 43, 44))
+    if all((out / f"pusht-{s}.json").exists() for s in seeds):
         return
     length = np.load(PUSH_DIR / "lengths.npy")
     offsets = np.load(PUSH_DIR / "offsets.npy")
@@ -105,22 +110,35 @@ def register():
         [np.load(PUSH_DIR / "state.npy"), np.load(PUSH_DIR / "velocity.npy")], axis=1
     )
     actions = np.load(PUSH_DIR / "action.npy") / 100.0
-    for seed in (42, 43, 44):
+    blocked = set()
+    if fresh:
+        prior = (42, 43, 44, 105, 106, 107) if sealed else (42, 43, 44)
+        blocked = {
+            (p["episode"], p["start_step"])
+            for s in prior
+            for p in json.loads((out / f"pusht-{s}.json").read_text())
+        }
+    for seed in seeds:
         rng = random.Random(seed)
         cases = []
         env = push_type()(with_velocity=True, with_target=True)
-        for i in range(50):
+        while len(cases) < 50:
+            i = len(cases)
             ep = rng.randint(0, len(length) - 1)
             while length[ep] < 26:
                 ep = rng.randint(0, len(length) - 1)
             t = rng.randint(0, int(length[ep]) - 26)
+            if fresh and (ep, t) in blocked:
+                continue
+            blocked.add((ep, t))
             row = offsets[ep] + t
             reset_seed = seed * 1000 + i
             obs, start = env.prepare(reset_seed, states[row])
             for a in actions[row : row + 25]:
                 goal, _, _, info = env.step(a)
             goal_state = info["state"]
-            name = f"push-goal-{seed}-{i}.npy"
+            prefix = "sealed-" if sealed else ("fresh-" if fresh else "")
+            name = f"{prefix}push-goal-{seed}-{i}.npy"
             np.save(out / name, goal["visual"])
             cases.append(
                 dict(
@@ -137,6 +155,28 @@ def register():
         env.close()
         write_json(out / f"pusht-{seed}.json", cases)
 
+    if fresh:
+        marker = "sealed-push-ready.json" if sealed else "fresh-push-ready.json"
+        write_json(
+            out / marker,
+            dict(
+                new_windows=150,
+                training_episodes=0,
+                original_val_episodes=len(length),
+                panels={
+                    s: hashlib.sha256(
+                        (out / f"pusht-{s}.json").read_bytes()
+                    ).hexdigest()
+                    for s in seeds
+                },
+            ),
+        )
+
 
 if __name__ == "__main__":
-    register()
+    p = argparse.ArgumentParser()
+    panel = p.add_mutually_exclusive_group()
+    panel.add_argument("--fresh", action="store_true")
+    panel.add_argument("--sealed", action="store_true")
+    a = p.parse_args()
+    register(a.fresh, a.sealed)

@@ -3,6 +3,7 @@
 import concurrent.futures as futures
 import cv2
 import h5py
+import hdf5plugin  # noqa: F401 - registers compressed dataset filters
 import numpy as np
 from prepare_push import ROOT, write_json
 

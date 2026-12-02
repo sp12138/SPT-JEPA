@@ -9,28 +9,37 @@ import torch
 import cv2
 
 from physical_cases import ROOT, STUDY, RoomCase, PushCase
-from fit_matched import ContextWave, WorldModel, stats, json_write
+from fit_matched import stats, json_write
+from variants import MODEL_TYPES, JointWorld
 
 
 def load_model(checkpoint, task):
     config = json.loads((checkpoint / "config.json").read_text())
     target = config.pop("_target_")
     slow = target == "world_model.WorldModel"
-    if not slow and target != "context_wave.ContextWave":
-        raise ValueError(target)
-    model = (
-        (WorldModel(**config) if slow else ContextWave(**config))
-        .cuda()
-        .eval()
-        .requires_grad_(False)
-    )
+    model = MODEL_TYPES[target](**config).cuda().eval().requires_grad_(False)
     model.load_state_dict(
         torch.load(checkpoint / "weights.pt", map_location="cpu", weights_only=True)
     )
     return model, slow
 
 
-def encode(model, slow, images, nuisance):
+def encode(model, slow, images, nuisance, readout):
+    if nuisance == "translate":
+        shifted = []
+        for im in images:
+            h, w = im.shape[:2]
+            transform = np.float32([[1, 0, round(w / 24)], [0, 1, -round(h / 32)]])
+            shifted.append(
+                cv2.warpAffine(
+                    im,
+                    transform,
+                    (w, h),
+                    flags=cv2.INTER_NEAREST,
+                    borderMode=cv2.BORDER_REPLICATE,
+                )
+            )
+        images = shifted
     if not slow:
         images = [
             cv2.resize(im, (64, 64), interpolation=cv2.INTER_AREA) for im in images
@@ -41,7 +50,8 @@ def encode(model, slow, images, nuisance):
     with torch.autocast("cuda", dtype=torch.bfloat16):
         if slow:
             return model.encoder((x - model.mean) / model.std).float()
-        return model.tokens(x).float()
+        measure = model.tokens if readout == "observer" else model.reference
+        return measure(x).float()
 
 
 def rollout(model, slow, h, prev, controls):
@@ -102,7 +112,9 @@ class Costs:
         return self.last if terminal else self.weighted
 
 
-def evaluate(task, checkpoint, seed, first, count, out, nuisance):
+def evaluate(
+    task, checkpoint, seed, first, count, out, nuisance, readout="observer", members=1
+):
     cases = json.loads((STUDY / "panels" / f"{task}-{seed}.json").read_text())[
         first : first + count
     ]
@@ -111,6 +123,22 @@ def evaluate(task, checkpoint, seed, first, count, out, nuisance):
     torch.set_num_threads(1)
     torch.set_float32_matmul_precision("high")
     model, slow = load_model(checkpoint, task)
+    if members > 1:
+        name = checkpoint.parent.name
+        if not name.startswith("m-seed") or readout != "observer":
+            raise ValueError(
+                "The parallel views use the medium checkpoint and its calibrated observer"
+            )
+        group = int(name.split("m-seed")[1])
+        siblings = [
+            STUDY / "training" / task / f"m-view{i}-seed{group}" / checkpoint.name
+            for i in range(1, members)
+        ]
+        model = JointWorld(
+            [model, *[load_model(path, task)[0] for path in siblings]]
+        ).eval()
+    if slow and readout == "reference":
+        raise ValueError("The reference readout is defined only for the SPT observer")
     units_mean, units_std = stats(task, None)
     scale = 100.0 if task == "pusht" else 1.0
     mean = units_mean / scale
@@ -141,11 +169,13 @@ def evaluate(task, checkpoint, seed, first, count, out, nuisance):
         worlds = [(PushCase if task == "pusht" else RoomCase)(p) for p in group]
         try:
             h = (
-                encode(model, slow, [w.start() for w in worlds], nuisance)[:, None]
+                encode(model, slow, [w.start() for w in worlds], nuisance, readout)[
+                    :, None
+                ]
                 .expand(-1, 3, -1)
                 .contiguous()
             )
-            g = encode(model, slow, [w.goal() for w in worlds], nuisance)
+            g = encode(model, slow, [w.goal() for w in worlds], nuisance, readout)
             b = len(group)
             prev = gt(-mean / std).expand(b, 2, 10).contiguous()
             # Each episode owns its draws; cases remain paired when other cases finish early.
@@ -195,7 +225,8 @@ def evaluate(task, checkpoint, seed, first, count, out, nuisance):
                             break
                     images.append(image if task == "pusht" else w.env.render())
                 h = torch.cat(
-                    [h[:, 1:], encode(model, slow, images, nuisance)[:, None]], 1
+                    [h[:, 1:], encode(model, slow, images, nuisance, readout)[:, None]],
+                    1,
                 )
                 prev = torch.cat([prev[:, 1:], chosen[:, None]], 1)
                 mu = torch.cat([mu[:, 1:], torch.zeros_like(mu[:, :1])], 1)
@@ -225,6 +256,8 @@ def evaluate(task, checkpoint, seed, first, count, out, nuisance):
             successes=sum(row["success"] for row in outputs),
             count=count,
             view=nuisance,
+            readout=readout,
+            members=members,
             seconds=time.monotonic() - start,
             planner="200/30/30; H5; apply5/100; 15 terminal then 15 weighted on PushT",
         ),
@@ -239,9 +272,21 @@ if __name__ == "__main__":
     p.add_argument("out", type=Path)
     p.add_argument("--first", default=0, type=int)
     p.add_argument("--count", default=50, type=int)
-    p.add_argument("--view", choices=["native", "exposure"], default="native")
+    p.add_argument(
+        "--view", choices=["native", "exposure", "translate"], default="native"
+    )
+    p.add_argument("--readout", choices=["observer", "reference"], default="observer")
+    p.add_argument("--members", choices=(1, 2, 4), type=int, default=1)
     a = p.parse_args()
     with torch.inference_mode():
         evaluate(
-            a.task, a.checkpoint.resolve(), a.seed, a.first, a.count, a.out, a.view
+            a.task,
+            a.checkpoint.resolve(),
+            a.seed,
+            a.first,
+            a.count,
+            a.out,
+            a.view,
+            a.readout,
+            a.members,
         )

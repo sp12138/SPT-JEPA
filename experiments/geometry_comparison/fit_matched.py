@@ -9,12 +9,17 @@ import numpy as np
 import torch
 
 from paths import ROOT, STUDY
-from spatial_world import ContextWave
+from variants import FAMILY_TARGETS, MODEL_TYPES, SIZES, FIELD_WIDTHS
 from consequence import objective
-from slow_svreg import WorldModel
 
-SIZES = {"s": (16, 256), "m": (32, 448), "l": (64, 768)}
-METHODS = ["slow", *SIZES, *("prefix-" + name for name in SIZES)]
+
+FIELD_COUNTS = {"cells8": 8, "cells64": 64}
+METHODS = [
+    *FIELD_COUNTS,
+    "slow",
+    *SIZES,
+    *[f"{family}-{size}" for family in FAMILY_TARGETS if family for size in SIZES],
+]
 
 
 def atomic_save(value, path):
@@ -23,7 +28,7 @@ def atomic_save(value, path):
     partial.replace(path)
 
 
-MILESTONES = (1000, 5000, 12500, 25000, 50000)
+MILESTONES = (1000, 5000, 12500, 25000, 50000, 75000, 100000)
 
 
 def json_write(path, value):
@@ -44,45 +49,57 @@ def stats(task, actions):
     return np.float32(card["action_mean"]), np.float32(card["action_std"])
 
 
-def train(task, kind, seed, end):
+def train(task, kind, seed, end, phase="all", member=0):
+    if member and (kind != "m" or phase != "all"):
+        raise ValueError("Extra coordinates use the medium model on all sample phases")
     data = STUDY / (task + "-data") / "train"
     while not (data / "ready.json").exists():
         time.sleep(5)
     lengths = np.load(data / "lengths.npy")
     offsets = np.load(data / "offsets.npy")
     # Same rule as DINO-WM TrajSlicerDataset: reserve all five raw actions for the final frame.
+    stride = 1 if phase == "all" else 5
     starts = np.concatenate(
         [
-            s + np.arange(n - 19, dtype=np.int64)
+            s + np.arange(0, n - 19, stride, dtype=np.int64)
             for s, n in zip(offsets, lengths)
             if n >= 20
         ]
     )
     if task == "pusht":
-        assert len(starts) == 1981721
+        assert len(starts) == (1981721 if phase == "all" else 404202)
     raw = np.load(data / "action.npy")
     mean, std = stats(task, raw)
     a = np.nan_to_num((raw - mean) / std).astype(np.float32)
     del raw
     gpu = torch.device("cuda")
     torch.set_num_threads(2)
-    torch.manual_seed(seed)
-    torch.cuda.manual_seed_all(seed)
+    model_seed = seed + 1009 * member
+    torch.manual_seed(model_seed)
+    torch.cuda.manual_seed_all(model_seed)
     torch.set_float32_matmul_precision("high")
     moments = torch.Generator(device=gpu).manual_seed(9000 + seed)
     views = torch.Generator(device=gpu).manual_seed(173341 + seed)
     ghosts = torch.Generator(device=gpu).manual_seed(496193 + seed)
     slow = kind == "slow"
-    config = (
-        {"size": "resnet", "objective": "slow"}
-        if slow
-        else dict(
-            kernel=3,
-            embedding=SIZES[kind.removeprefix("prefix-")][0],
-            width=SIZES[kind.removeprefix("prefix-")][1],
+    family, _, size = kind.rpartition("-")
+    if kind in FIELD_COUNTS:
+        family, size = "mass", "m"
+    if slow:
+        target = "world_model.WorldModel"
+        config = {"size": "resnet", "objective": "slow"}
+    else:
+        target = FAMILY_TARGETS[family]
+        embedding, width = (
+            (32, FIELD_WIDTHS[size]) if family == "field" else SIZES[size]
         )
-    )
-    model = (WorldModel(**config) if slow else ContextWave(**config)).cuda()
+        if family == "moving":
+            embedding = 32
+        config = dict(kernel=3, embedding=embedding, width=width)
+        if kind in FIELD_COUNTS:
+            config["fields"] = FIELD_COUNTS[kind]
+    variable_prefix = family in {"prefix", "mass", "ordered", "moving"}
+    model = MODEL_TYPES[target](**config).cuda()
     model.encoder.to(memory_format=torch.channels_last)
     if slow:
         opts = [
@@ -119,7 +136,9 @@ def train(task, kind, seed, end):
                 torch.from_numpy(np.asarray(pixels[j : j + 4096]))
             )
         pixels = storage
-    out = STUDY / "training" / task / f"{kind}-seed{seed}"
+    directory = "training" if phase == "all" else "training-phase0"
+    prefix = f"{kind}-view{member}" if member else kind
+    out = STUDY / directory / task / f"{prefix}-seed{seed}"
     assert all(not q.is_symlink() for q in (out, *out.parents))
     out.mkdir(exist_ok=True, parents=True)
     identity = dict(
@@ -130,7 +149,7 @@ def train(task, kind, seed, end):
         raw_stride=5,
         history=3,
         predicted_future_frames=(
-            "remaining factual suffix, 1 to 3" if kind.startswith("prefix-") else 1
+            "remaining factual suffix, 1 to 3" if variable_prefix else 1
         ),
         windows=len(starts),
         episodes=len(lengths),
@@ -140,6 +159,8 @@ def train(task, kind, seed, end):
         parameters=sum(p.numel() for p in model.parameters()),
         source=Path(__file__).resolve().parent.name,
     )
+    if member:
+        identity.update(member=member, model_seed=model_seed)
     json_write(out / "config.json", identity)
     checkpoint = out / "resume.pt"
     first = 0
@@ -156,6 +177,8 @@ def train(task, kind, seed, end):
         torch.set_rng_state(st["cpu_rng"])
         torch.cuda.set_rng_state(st["gpu_rng"])
         first = st["step"]
+        if first > end:
+            raise ValueError("The checkpoint is already past the requested endpoint")
         del st
     frame_offsets = np.arange(4) * 5
     action_offsets = np.arange(15)
@@ -178,7 +201,7 @@ def train(task, kind, seed, end):
                 loss, _ = model.loss(x, controls, moments)
         else:
             prefix = 3
-            if kind.startswith("prefix-"):
+            if variable_prefix:
                 prefix = int(np.random.default_rng([731, seed, step]).integers(1, 4))
                 if prefix < 3:
                     x = torch.cat(
@@ -219,9 +242,7 @@ def train(task, kind, seed, end):
             json_write(
                 folder / "config.json",
                 dict(
-                    _target_="world_model.WorldModel"
-                    if slow
-                    else "context_wave.ContextWave",
+                    _target_=target,
                     **config,
                 ),
             )
@@ -253,5 +274,7 @@ if __name__ == "__main__":
     p.add_argument("kind", choices=METHODS)
     p.add_argument("seed", type=int)
     p.add_argument("--until", default=50000, type=int)
+    p.add_argument("--phase", choices=["all", "zero"], default="all")
+    p.add_argument("--member", choices=range(4), type=int, default=0)
     o = p.parse_args()
-    train(o.task, o.kind, o.seed, o.until)
+    train(o.task, o.kind, o.seed, o.until, o.phase, o.member)
