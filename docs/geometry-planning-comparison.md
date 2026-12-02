@@ -49,7 +49,7 @@ PushT 标准小、中、大模型从 5k 到 50k 两次存盘之间的实际墙�
 |---|---:|---:|---:|---:|---:|---:|---:|
 | 8 · 2.93M | 32.7 | 66.7 | 69.3 | 69.1 | 70.7 | 99.8 | 100.0 |
 | 27 · 4.05M | 33.3 | 71.6 | 74.7 | 74.7 | 75.8 | 100.0 | 100.0 |
-| 64 · 6.24M | 32.2 | 74.0 | 78.7 | 79.1 | — | 99.3 | 100.0 |
+| 64 · 6.24M | 32.2 | 74.0 | 78.7 | 79.1 | 80.9 | 99.3 | 100.0 |
 
 同三个种子从 5k 到 50k 的墙钟中位时长，按 8、27、64 区域分别为 17.2、23.4、17.9 分钟。不同配方共享的卡上负载不同，不能由这些分钟数反推单模型的专卡加速比。
 
@@ -150,4 +150,4 @@ python "$src/score_mpc.py" pusht "$run/training/pusht/mass-l-seed1/step-050000" 
 
 用 s、m、l 选择标准模型，slow 选择本地基线。质量加权区域数比较对应 cells8、mass-m、cells64。将 --until 设为 100000 可从同一次完整存档继续。并联实验中使用 m 和相同的数据种子，分别训练 --member 0、1、2、3，从成员 0 的检查点运行 score_mpc.py --members 1、2、4。TwoRoom 把文件放在 data/hardtasks-v1/tworoom/tworoom.h5，运行 prepare_room.py，将锁定的 stable-worldmodel 和 CLEAR-LeWM 加入 PYTHONPATH 后运行 register_room.py。两任务的案例脚本均支持 --fresh 和 --sealed，须先建立前面的面板。同名检查点、训练标识及原始逐例输出归档于项目内 runs/geometry_paper_compare/ 的 training、training-long、results、confirmation、sealed 和 perturbation 子目录。
 
-数据截点为北京时间 2026-12-02 20:59。表格只收录截点前的完整闭环评测。
+数据截点为北京时间 2026-12-02 21:00。表格只收录截点前的完整闭环评测。
