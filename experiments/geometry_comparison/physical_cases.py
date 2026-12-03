@@ -73,6 +73,30 @@ class PushCase:
         self.env.close()
 
 
+@cache
+def heldout_actions():
+    return np.load(PUSH_DIR / "offsets.npy", mmap_mode="r"), np.load(
+        PUSH_DIR / "action.npy", mmap_mode="r"
+    )
+
+
+class ShapeTransferCase(PushCase):
+    """Build a feasible goal with the new collision geometry. Only its RGB goes to the planner."""
+
+    def __init__(self, pair, shape):
+        self.env = push_type()(with_velocity=True, with_target=True)
+        self.env.update_env({"shape": shape})
+        initial = np.asarray(pair["start_state"])
+        self.env.prepare(pair["reset_seed"], initial)
+        offsets, actions = heldout_actions()
+        index = int(offsets[pair["episode"]]) + pair["start_step"]
+        for control in actions[index : index + 25]:
+            goal, _, _, info = self.env.step(control / 100.0)
+        self.goal_obs = goal["visual"].copy()
+        self.goal_state = info["state"].copy()
+        self.start_obs, self.state = self.env.prepare(pair["reset_seed"], initial)
+
+
 class RoomCase:
     def __init__(self, pair):
         from stable_worldmodel.envs.two_room.env import TwoRoomEnv

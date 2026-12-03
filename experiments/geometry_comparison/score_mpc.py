@@ -8,7 +8,7 @@ import numpy as np
 import torch
 import cv2
 
-from physical_cases import ROOT, STUDY, RoomCase, PushCase
+from physical_cases import ROOT, STUDY, RoomCase, PushCase, ShapeTransferCase
 from fit_matched import stats, json_write
 from variants import MODEL_TYPES, JointWorld
 
@@ -81,8 +81,51 @@ def rollout(model, slow, h, prev, controls):
     return torch.stack(z, 1).reshape(b, n, t, -1)
 
 
+def cosine_basis(length, device):
+    t = torch.arange(length, device=device, dtype=torch.float64)[:, None]
+    f = torch.arange(length, device=device, dtype=torch.float64)[None]
+    q = torch.cos(torch.pi * (t + 0.5) * f / length) * (2 / length) ** 0.5
+    q[:, 0] /= 2**0.5
+    return q.float()
+
+
+def change_basis(x, transform):
+    # Two actuator coordinates share a temporal basis, but keep independent variances.
+    return (transform @ x.reshape(*x.shape[:-2], -1, 2)).reshape(x.shape)
+
+
+def transition_scale(model, slow, task):
+    """Estimate one factual model step of movement using only the initial training clip."""
+    train = STUDY / (task + "-data") / "train"
+    start = int(np.load(train / "offsets.npy")[0])
+    count = int(np.load(train / "lengths.npy")[0])
+    video = np.load(train / ("rgb224.npy" if slow else "rgb64.npy"), mmap_mode="r")
+    f = encode(
+        model, slow, list(video[start : start + count : 5]), "native", "observer"
+    )
+    if slow:
+        dims = f.shape[-1]
+        spread = False
+    else:
+        if hasattr(model.head, "anchor") and hasattr(model, "fields"):
+            complex_modes = hasattr(model.head, "orders") or hasattr(model.head, "freq")
+            dims = getattr(model, "dim", model.fields * (8 if complex_modes else 4))
+            spread = hasattr(model.head, "expectation")
+        else:
+            dims, spread = f.shape[-1], False
+    change = (f[1:, :dims] - f[:-1, :dims]).square().sum(-1)
+    scale = float(change.mean())
+    if not np.isfinite(scale) or scale <= 0:
+        raise ValueError("Calibration clip has no measurable transition scale")
+    return dims, spread, scale
+
+
 class Costs:
-    def __init__(self, model, slow, h, g, previous):
+    def __init__(
+        self, model, slow, h, g, previous, metric="euclidean", scale_info=None
+    ):
+        self.metric = metric
+        self.scale_info = scale_info
         self.h = torch.empty_like(h)
         self.g = torch.empty_like(g)
         self.p = torch.empty_like(previous)
@@ -108,6 +151,18 @@ class Costs:
     def compute(self):
         with torch.autocast("cuda", dtype=torch.bfloat16):
             trajectory = rollout(self.model, self.slow, self.h, self.p, self.c)
+        if self.metric == "transition-kernel":
+            dims, spread, scale = self.scale_info
+            error = (
+                (trajectory[..., :dims] - self.g[:, None, None, :dims]).square().sum(-1)
+            )
+            if spread:
+                error = (
+                    error + (trajectory[..., -1] - self.g[:, None, None, -1]).square()
+                )
+            # 1/(1+d²/s²) is a positive-definite kernel; the omitted additive constant is common to all proposals.
+            similarity = scale / (scale + error)
+            return error[:, :, -1], -(similarity * self.w).sum(-1)
         diff = (trajectory - self.g[:, None, None]).square().mean(-1)
         return diff[:, :, -1], (diff * self.w).sum(-1)
 
@@ -119,7 +174,9 @@ class Costs:
     def score(self, controls, terminal):
         self.c.copy_(controls)
         self.graph.replay()
-        return self.last if terminal else self.weighted
+        return (
+            self.last if terminal or self.metric == "terminal-only" else self.weighted
+        )
 
 
 def evaluate(
@@ -133,7 +190,12 @@ def evaluate(
     readout="observer",
     members=1,
     goal_source="replay",
+    heldout_shape=None,
+    metric="euclidean",
+    proposal="commands",
 ):
+    if heldout_shape and (task != "pusht" or goal_source != "replay"):
+        raise ValueError("Held-out geometries require a feasible replay goal in PushT")
     if task == "pusht" and 10000 <= seed < 10100 and goal_source != "recorded":
         raise ValueError("The full-window registry uses recorded RGB targets")
     if goal_source == "recorded" and task != "pusht":
@@ -146,6 +208,11 @@ def evaluate(
     torch.set_num_threads(1)
     torch.set_float32_matmul_precision("high")
     model, slow = load_model(checkpoint, task)
+    scale_info = (
+        transition_scale(model, slow, task) if metric == "transition-kernel" else None
+    )
+    if metric == "transition-kernel" and (members != 1 or readout != "observer"):
+        raise ValueError("The transition metric uses one calibrated model and its native observer")
     if members > 1:
         name = checkpoint.parent.name
         if not name.startswith("m-seed") or readout != "observer":
@@ -166,7 +233,15 @@ def evaluate(
     scale = 100.0 if task == "pusht" else 1.0
     mean = units_mean / scale
     std = units_std / scale
-    if (
+    checkpoint_config = json.loads((checkpoint / "config.json").read_text())
+    if "action_mean" in checkpoint_config and "action_std" in checkpoint_config:
+        # A calibrated copy may live outside the training directory. Its declared raw action
+        # units travel with the weights and are independent of the checkpoint's path.
+        trained_mean = np.float32(checkpoint_config["action_mean"])
+        trained_std = np.float32(checkpoint_config["action_std"])
+        gain = units_std / trained_std
+        bias = (units_mean - trained_mean) / trained_std
+    elif (
         task == "pusht"
         and (ROOT / "data/pusht/dataset_card.json").is_file()
         and "geometry_paper_compare/training" not in str(checkpoint)
@@ -188,12 +263,20 @@ def evaluate(
         lo, hi = -4.0, 4.0
     else:
         lo, hi = gt((-1 - mean) / std), gt((1 - mean) / std)
+    basis = cosine_basis(25, "cuda") if proposal == "cosine" else None
     outputs = []
     start = time.monotonic()
     for offset in range(0, count, 10):
         group = cases[offset : offset + 10]
         worlds = [
-            PushCase(p, goal_source) if task == "pusht" else RoomCase(p) for p in group
+            (
+                ShapeTransferCase(p, heldout_shape)
+                if heldout_shape
+                else PushCase(p, goal_source)
+            )
+            if task == "pusht"
+            else RoomCase(p)
+            for p in group
         ]
         try:
             h = (
@@ -213,7 +296,7 @@ def evaluate(
             ]
             mu = torch.zeros((b, 5, 10), device="cuda")
             hit_step = np.zeros(b, np.int32)
-            scorer = Costs(model, slow, h, g, prev * gain + bias)
+            scorer = Costs(model, slow, h, g, prev * gain + bias, metric, scale_info)
             for replan in range(20):
                 if np.all(hit_step):
                     break
@@ -226,9 +309,13 @@ def evaluate(
                             for r in generators
                         ]
                     )
-                    controls = torch.clamp(
-                        noise * sigma[:, None] + mu[:, None], min=lo, max=hi
-                    )
+                    if basis is not None and iteration > 0:
+                        delta = change_basis(
+                            change_basis(noise, basis.T) * sigma[:, None], basis
+                        )
+                    else:
+                        delta = noise * sigma[:, None]
+                    controls = torch.clamp(delta + mu[:, None], min=lo, max=hi)
                     controls[:, 0] = mu
                     cost = scorer.score(
                         controls * gain + bias, task == "pusht" and iteration < 15
@@ -238,7 +325,9 @@ def evaluate(
                         1, indices[:, :, None, None].expand(-1, -1, 5, 10)
                     )
                     mu = elite.mean(1)
-                    sigma = elite.std(1)
+                    sigma = (
+                        elite if basis is None else change_basis(elite, basis.T)
+                    ).std(1)
                 chosen = mu[:, 0].contiguous()
                 commands = chosen.reshape(b, 5, 2).cpu().numpy() * std + mean
                 images = []
@@ -266,8 +355,26 @@ def evaluate(
                         start_step=pair["start_step"],
                         initially_solved=(
                             world.is_success(world.state)
-                            if goal_source == "recorded"
+                            if goal_source == "recorded" or heldout_shape
                             else pair["initially_solved"]
+                        ),
+                        **(
+                            {
+                                "block_distance": float(
+                                    np.linalg.norm(
+                                        world.goal_state[2:4] - world.state[2:4]
+                                    )
+                                ),
+                                "block_rotation": float(
+                                    np.abs(
+                                        (world.goal_state[4] - world.state[4] + np.pi)
+                                        % (2 * np.pi)
+                                        - np.pi
+                                    )
+                                ),
+                            }
+                            if heldout_shape
+                            else {}
                         ),
                         hit_step=int(at),
                         success=bool(at),
@@ -289,10 +396,24 @@ def evaluate(
             count=count,
             view=nuisance,
             goal_source=goal_source,
+            heldout_shape=heldout_shape,
+            metric=metric,
+            transition_scale=scale_info,
+            proposal=proposal,
             readout=readout,
             members=members,
             seconds=time.monotonic() - start,
-            planner="200/30/30; H5; apply5/100; 15 terminal then 15 weighted on PushT",
+            planner={
+                "candidates": 200,
+                "elites": 30,
+                "iterations": 30,
+                "horizon": 5,
+                "raw_per_replan": 5,
+                "raw_budget": 100,
+                "terminal_iterations": 30
+                if metric == "terminal-only"
+                else (15 if task == "pusht" else 0),
+            },
         ),
     )
 
@@ -321,6 +442,15 @@ if __name__ == "__main__":
     p.add_argument("--readout", choices=["observer", "reference"], default="observer")
     p.add_argument("--members", choices=(1, 2, 4), type=int, default=1)
     p.add_argument("--goal-source", choices=("recorded", "replay"), default="replay")
+    p.add_argument(
+        "--heldout-shape", choices=("T", "L", "Z", "small_tee", "I", "square")
+    )
+    p.add_argument(
+        "--metric",
+        choices=("euclidean", "transition-kernel", "terminal-only"),
+        default="euclidean",
+    )
+    p.add_argument("--proposal", choices=("commands", "cosine"), default="commands")
     a = p.parse_args()
     with torch.inference_mode():
         evaluate(
@@ -334,4 +464,7 @@ if __name__ == "__main__":
             a.readout,
             a.members,
             a.goal_source,
+            a.heldout_shape,
+            a.metric,
+            a.proposal,
         )

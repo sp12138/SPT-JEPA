@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-02",
+  "updated": "2026-12-03",
   "scope": "Best-established settings within named protocols.",
   "entries": {
     "matched_pusht_tworoom_mass_weighted": {
@@ -281,6 +281,28 @@
         ],
         "raw_goal_provenance": "recorded video in all-window sweep; replay goal in occlusion evaluation",
         "source": "experiments/geometry_comparison/calibrate_observation.py"
+      },
+      "bounded_goal_distance": {
+        "model": "same six 50k checkpoints, zero extra optimizer updates",
+        "score_mpc_args": "--metric transition-kernel",
+        "scale": "mean squared one-model-step displacement on the initial training episode",
+        "all_recorded_successes": [
+          1852,
+          1864,
+          1876,
+          1862,
+          1860,
+          1861
+        ],
+        "windows_per_seed": 1989,
+        "hard_reset_panels": [
+          701,
+          702,
+          703
+        ],
+        "hard_reset_successes": 711,
+        "hard_reset_trials": 900,
+        "comparison": "Changes the planner cost. Original horizon, replanning, actions, optimizer and CEM budget remain paired."
       }
     }
   }
