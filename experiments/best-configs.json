@@ -447,6 +447,89 @@
           450
         ]
       }
+    },
+    "pusht_shared_single_stage_fields": {
+      "scope": "Native PushT single-stage end-to-end control; the unconstrained observer loses motion in a TwoRoom training seed.",
+      "training_recipe": "fit_matched.py pusht norm-fields64 SEED --phase zero --until 25000",
+      "parameters": 62156,
+      "training_seeds": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "extra_calibration_updates": 0,
+      "supervision": "Single-window future RGB encodings and executed controls as inputs, with region appearance initialized from the first factual train clip.",
+      "planner": "Default Euclidean CEM; 200 candidates, 30 elites, 30 iterations, 5-step model horizon.",
+      "main_successes": [
+        143,
+        145,
+        143,
+        143,
+        140,
+        145
+      ],
+      "confirmation501_successes": [
+        149,
+        150,
+        147,
+        146,
+        149,
+        148
+      ],
+      "hard_reset901_successes": [
+        127,
+        126,
+        118,
+        127,
+        122,
+        126
+      ],
+      "trials_per_seed": 150,
+      "recorded_successes": [
+        1930,
+        1925,
+        1915,
+        1919,
+        1921,
+        1923
+      ],
+      "recorded_trials_per_seed": 1989,
+      "report": "docs/pusht-action-conditioned-planning.md",
+      "50k_main_successes": [
+        144,
+        143,
+        139,
+        144,
+        145,
+        143
+      ]
+    },
+    "pusht_region_single_stage_energy": {
+      "scope": "Separate training per task, matched three seeds, native PushT and strict TwoRoom",
+      "training_recipe": "fit_matched.py TASK norm-energy128 SEED --phase zero --until 25000",
+      "parameters": 168835,
+      "extra_calibration_updates": 0,
+      "train_seeds": [
+        1,
+        2,
+        3
+      ],
+      "pusht_successes": [
+        143,
+        142,
+        144
+      ],
+      "tworoom_successes": [
+        148,
+        148,
+        147
+      ],
+      "trials_per_seed": 150,
+      "limits": "Structured planar motion and a train-clip appearance reference; held-out object geometry remains difficult.",
+      "report": "docs/pusht-action-conditioned-planning.md"
     }
   }
 }
