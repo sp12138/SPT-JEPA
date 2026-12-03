@@ -94,11 +94,11 @@ def change_basis(x, transform):
     return (transform @ x.reshape(*x.shape[:-2], -1, 2)).reshape(x.shape)
 
 
-def transition_scale(model, slow, task):
+def transition_scale(model, slow, task, whiten=False, episode=0):
     """Estimate one factual model step of movement using only the initial training clip."""
     train = STUDY / (task + "-data") / "train"
-    start = int(np.load(train / "offsets.npy")[0])
-    count = int(np.load(train / "lengths.npy")[0])
+    start = int(np.load(train / "offsets.npy")[episode])
+    count = int(np.load(train / "lengths.npy")[episode])
     video = np.load(train / ("rgb224.npy" if slow else "rgb64.npy"), mmap_mode="r")
     f = encode(
         model, slow, list(video[start : start + count : 5]), "native", "observer"
@@ -113,11 +113,18 @@ def transition_scale(model, slow, task):
             spread = hasattr(model.head, "expectation")
         else:
             dims, spread = f.shape[-1], False
-    change = (f[1:, :dims] - f[:-1, :dims]).square().sum(-1)
+    shifts = f[1:, :dims] - f[:-1, :dims]
+    transform = None
+    if whiten:
+        from coordinates import transition_whitening
+
+        transform = transition_whitening(shifts)
+        shifts = shifts.double() @ transform
+    change = shifts.square().sum(-1)
     scale = float(change.mean())
     if not np.isfinite(scale) or scale <= 0:
         raise ValueError("Calibration clip has no measurable transition scale")
-    return dims, spread, scale
+    return (dims, spread, scale, transform.float()) if whiten else (dims, spread, scale)
 
 
 class Costs:
@@ -151,16 +158,24 @@ class Costs:
     def compute(self):
         with torch.autocast("cuda", dtype=torch.bfloat16):
             trajectory = rollout(self.model, self.slow, self.h, self.p, self.c)
-        if self.metric == "transition-kernel":
-            dims, spread, scale = self.scale_info
-            error = (
-                (trajectory[..., :dims] - self.g[:, None, None, :dims]).square().sum(-1)
-            )
+        if self.metric in ("transition-kernel", "reachable-kernel", "reachable-linear"):
+            dims, spread, scale = self.scale_info[:3]
+            diff = trajectory[..., :dims] - self.g[:, None, None, :dims]
+            spread_gain = 1.0
+            if self.metric in ("reachable-kernel", "reachable-linear"):
+                transform = self.scale_info[3]
+                diff = diff @ transform
+                spread_gain = transform.square().sum() / dims
+            error = diff.square().sum(-1)
             if spread:
                 error = (
-                    error + (trajectory[..., -1] - self.g[:, None, None, -1]).square()
+                    error
+                    + spread_gain
+                    * (trajectory[..., -1] - self.g[:, None, None, -1]).square()
                 )
             # 1/(1+d²/s²) is a positive-definite kernel; the omitted additive constant is common to all proposals.
+            if self.metric == "reachable-linear":
+                return error[:, :, -1], (error * self.w).sum(-1)
             similarity = scale / (scale + error)
             return error[:, :, -1], -(similarity * self.w).sum(-1)
         diff = (trajectory - self.g[:, None, None]).square().mean(-1)
@@ -193,6 +208,7 @@ def evaluate(
     heldout_shape=None,
     metric="euclidean",
     proposal="commands",
+    calibration_episode=0,
 ):
     if heldout_shape and (task != "pusht" or goal_source != "replay"):
         raise ValueError("Held-out geometries require a feasible replay goal in PushT")
@@ -209,10 +225,22 @@ def evaluate(
     torch.set_float32_matmul_precision("high")
     model, slow = load_model(checkpoint, task)
     scale_info = (
-        transition_scale(model, slow, task) if metric == "transition-kernel" else None
+        transition_scale(
+            model,
+            slow,
+            task,
+            metric in ("reachable-kernel", "reachable-linear"),
+            calibration_episode,
+        )
+        if metric in ("transition-kernel", "reachable-kernel", "reachable-linear")
+        else None
     )
-    if metric == "transition-kernel" and (members != 1 or readout != "observer"):
-        raise ValueError("The transition metric uses one calibrated model and its native observer")
+    if metric in ("transition-kernel", "reachable-kernel") and (
+        members != 1 or readout != "observer"
+    ):
+        raise ValueError(
+            "The transition metric uses one calibrated model and its native observer"
+        )
     if members > 1:
         name = checkpoint.parent.name
         if not name.startswith("m-seed") or readout != "observer":
@@ -234,6 +262,7 @@ def evaluate(
     mean = units_mean / scale
     std = units_std / scale
     checkpoint_config = json.loads((checkpoint / "config.json").read_text())
+    checkpoint_config = checkpoint_config.get("inner", checkpoint_config)
     if "action_mean" in checkpoint_config and "action_std" in checkpoint_config:
         # A calibrated copy may live outside the training directory. Its declared raw action
         # units travel with the weights and are independent of the checkpoint's path.
@@ -398,8 +427,9 @@ def evaluate(
             goal_source=goal_source,
             heldout_shape=heldout_shape,
             metric=metric,
-            transition_scale=scale_info,
+            transition_scale=scale_info[:3] if scale_info is not None else None,
             proposal=proposal,
+            calibration_episode=calibration_episode,
             readout=readout,
             members=members,
             seconds=time.monotonic() - start,
@@ -447,10 +477,17 @@ if __name__ == "__main__":
     )
     p.add_argument(
         "--metric",
-        choices=("euclidean", "transition-kernel", "terminal-only"),
+        choices=(
+            "euclidean",
+            "transition-kernel",
+            "terminal-only",
+            "reachable-kernel",
+            "reachable-linear",
+        ),
         default="euclidean",
     )
     p.add_argument("--proposal", choices=("commands", "cosine"), default="commands")
+    p.add_argument("--calibration-episode", type=int, default=0)
     a = p.parse_args()
     with torch.inference_mode():
         evaluate(
@@ -467,4 +504,5 @@ if __name__ == "__main__":
             a.heldout_shape,
             a.metric,
             a.proposal,
+            a.calibration_episode,
         )

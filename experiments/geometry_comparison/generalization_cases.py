@@ -154,7 +154,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     group = p.add_mutually_exclusive_group(required=True)
     group.add_argument(
-        "--reset-panel", type=int, choices=(701, 702, 703, 801, 802, 803)
+        "--reset-panel", type=int, choices=(701, 702, 703, 801, 802, 803, 901, 902, 903)
     )
     group.add_argument("--shape", choices=tuple(FIRST))
     args = p.parse_args()

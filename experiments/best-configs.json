@@ -303,7 +303,66 @@
         "hard_reset_successes": 711,
         "hard_reset_trials": 900,
         "comparison": "Changes the planner cost. Original horizon, replanning, actions, optimizer and CEM budget remain paired."
+      },
+      "linear_transition_readout": {
+        "calibrator": "experiments/geometry_comparison/calibrate_coordinates.py",
+        "extra_gradient_steps": 0,
+        "trained_weights": "unchanged; covariance of consecutive features from 22 training observations",
+        "50k_main_successes": [
+          140,
+          142,
+          143,
+          143,
+          141,
+          144
+        ],
+        "150k_final_10pct_cooldown": {
+          "main_successes": [
+            146,
+            144,
+            142,
+            146,
+            144,
+            146
+          ],
+          "confirmation301_successes": [
+            149,
+            144,
+            146,
+            145,
+            146,
+            144
+          ]
+        },
+        "panels": "Per training seed, 150 start/goal plans across three planning seeds. 21 validation trajectories."
       }
+    },
+    "pusht_shared_transition_coordinates": {
+      "training_recipe": "fit_matched.py pusht stable-small SEED --phase zero --until 50000",
+      "source": "experiments/geometry_comparison",
+      "parameters": 62146,
+      "readout": "calibrate_coordinates.py PARENT OUTPUT; invertible OAS-whitening of changes in one training video (episode 0), no gradient steps",
+      "planner": "unmodified squared Euclidean CEM 200/30/30, horizon 5; replan every 5 raw steps, 100-step limit",
+      "training_seeds": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "main_per_seed": 150,
+      "successes": [
+        145,
+        144,
+        145,
+        146,
+        145,
+        145
+      ],
+      "comparison": "Published Slow SVReg Table 1: 87.3%; Fig. 11 approx. 89.3% at 50k. Same source dataset and announced control budget. Exact paper task list and cost-switch round unknown.",
+      "limits": "Planar region-motion prior, 64px visual input, phase-zero windows. Wider networks do not uniformly achieve higher closed-loop success.",
+      "report": "docs/pusht-action-conditioned-planning.md"
     }
   }
 }

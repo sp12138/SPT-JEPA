@@ -4,6 +4,7 @@ import torch
 from torch import nn
 import torch.nn.functional as F
 
+from coordinates import CalibratedWorld
 from region_dynamics import SurfaceWorld, EnergyWorld, SupportedEnergyWorld
 from substep_world import SubstepWorld, SupportedSubstepWorld
 from spatial_world import ContextWave
@@ -176,6 +177,7 @@ class JointWorld(nn.Module):
 
 
 MODEL_TYPES = {
+    "coordinates.CalibratedWorld": CalibratedWorld,
     "support.Energy": SupportedEnergyWorld,
     "support.Sub": SupportedSubstepWorld,
     "substep.SubstepWorld": SubstepWorld,
