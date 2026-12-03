@@ -126,6 +126,41 @@ def calibration(clip, canonical):
     )
 
 
+class EpisodeOrientation:
+    """Track an observable direction against the first image of each episode."""
+
+    def __init__(self):
+        self.reference = None
+        self.previous = None
+        self.confidence = None
+        self.reading_goal = False
+
+    def observe(self, moments, calibrated_logits, basis, directions, count):
+        if self.reference is None:
+            initial = calibrated_logits.argmax(-1)
+            cosine, sine = basis[:, initial].permute(1, 2, 0, 3).unbind(-1)
+            real, imag = moments.unbind(-1)
+            self.reference = torch.stack(
+                (real * cosine + imag * sine, imag * cosine - real * sine), -1
+            )
+            self.previous = directions[initial]
+            contrast = calibrated_logits.amax(-1) - calibrated_logits.amin(-1)
+            self.confidence = (1 - (-contrast).exp()).unsqueeze(-1)
+
+        cosine = (moments * self.reference).sum(-1)
+        sine = (moments[..., 1] * self.reference[..., 0]
+                - moments[..., 0] * self.reference[..., 1])
+        coefficients = torch.stack((cosine, sine), -1)
+        scores = torch.einsum("bkmd,mtd->bkt", coefficients, basis) * count
+        scores = scores + self.previous @ directions.T
+        selected = directions[scores.argmax(-1)]
+        original = calibrated_logits.softmax(-1) @ directions
+        axis = self.confidence * selected + (1 - self.confidence) * original
+        if not self.reading_goal:
+            self.previous = axis
+        return axis
+
+
 class ImageEncoder(nn.Module):
     def __init__(self, colors, radii, templates, extents, canonical, context):
         super().__init__()
@@ -210,7 +245,13 @@ class ImageEncoder(nn.Module):
             scores = torch.einsum(
                 "bkmd,mtd->bkt", torch.stack((cosine, sine), -1), self.basis
             )
-            axis = (scores * pixels[..., None].clamp(max=256)).softmax(-1) @ self.axis
+            count = pixels[..., None].clamp(max=256)
+            logits = scores * count
+            tracker = getattr(self, "episode_orientation", None)
+            if tracker is None:
+                axis = logits.softmax(-1) @ self.axis
+            else:
+                axis = tracker.observe(mom, logits, self.basis, self.axis, count)
             pose = torch.cat((center, axis * self.extent[None, :, None]), -1).flatten(1)
             return self.finish(pose, ctx, w, center, axis)
 
@@ -322,6 +363,16 @@ class SurfaceStep(RegionDynamics):
             nn.Linear(fields * 5 * 2, width, bias=False) if resolution else None
         )
 
+    def motion_inputs(self, action, ref):
+        applied = (
+            action.unflatten(-1, (5, 2)) * self.std + self.mean
+        ) / self.std.mean()
+        free = (
+            torch.einsum("...ti,kji->...ktj", applied, self.response).float().cumsum(-2)
+        )
+        command = local_vec(applied, ref[..., None, :])
+        return free, command
+
     def hypotheses(self, h, action):
         f = self.fields
         pose = h[..., : 4 * f].unflatten(-1, (f, 4))
@@ -337,13 +388,7 @@ class SurfaceStep(RegionDynamics):
         rel = pose[..., :2] - origin[..., None, None, :]
         pos = local_vec(rel, ref[..., None, None, :])
         axes = local_vec(pose[..., 2:], ref[..., None, None, :])
-        applied = (
-            action.unflatten(-1, (5, 2)) * self.std + self.mean
-        ) / self.std.mean()
-        free = (
-            torch.einsum("...ti,kji->...ktj", applied, self.response).float().cumsum(-2)
-        )
-        command = local_vec(applied, ref[..., None, :])
+        free, command = self.motion_inputs(action, ref)
         hidden = self.input(
             torch.cat((pos.flatten(-3), axes.flatten(-3), command.flatten(-2)), -1)
         )
@@ -449,6 +494,8 @@ class EnergyStep(SurfaceStep):
 
 
 class EnergyWorld(SurfaceWorld):
+    head_type = EnergyStep
+
     def __init__(
         self,
         colors,
@@ -478,7 +525,7 @@ class EnergyWorld(SurfaceWorld):
             action_mean,
             action_std,
         )
-        self.head = EnergyStep(
+        self.head = self.head_type(
             self.fields,
             anchor,
             context,

@@ -4,6 +4,7 @@ import torch
 from torch import nn
 import torch.nn.functional as F
 
+from projected_world import ProjectedWorld
 from harmonic_world import HarmonicWorld
 from steerable_step import SteerableWorld, LearnedFieldWorld, UnitWorld
 from angular_fields import AngularWorld
@@ -193,6 +194,7 @@ MODEL_TYPES = {
     "substep.SubstepWorld": SubstepWorld,
     "probe.SurfaceWorld": SurfaceWorld,
     "energy.EnergyWorld": EnergyWorld,
+    "projected.World": ProjectedWorld,
     "moving_frame.MovingFrameWorld": MovingFrameWorld,
     "context_wave.ContextWave": ContextWave,
     "world_model.WorldModel": WorldModel,

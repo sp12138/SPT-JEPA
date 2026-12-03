@@ -95,12 +95,13 @@ def register_resets(panel):
 FIRST = {"T": 20000, "L": 20100, "Z": 20200, "small_tee": 20300}
 
 
-def register_shape(shape):
+def register_shape(shape, remaining=False):
     torch.set_num_threads(1)
     cv2.setNumThreads(1)
     folder = STUDY / "panels"
     assert all(not q.is_symlink() for q in (folder, *folder.parents))
-    manifest = folder / f"transfer-{shape}.json"
+    label = "remaining-transfer" if remaining else "transfer"
+    manifest = folder / f"{label}-{shape}.json"
     if manifest.is_file():
         return
     original = json.loads((folder / "pusht-all-recorded.json").read_text())
@@ -127,10 +128,10 @@ def register_shape(shape):
         if d >= 20 and theta >= math.pi / 9:
             valid.append({**p, "goal_state": goal.tolist(), "initially_solved": False})
     env.close()
-    selected = valid[:150]
+    selected = valid[150:] if remaining else valid[:150]
     panels = {}
     for i in range(0, len(selected), 50):
-        seed = FIRST[shape] + i // 50
+        seed = FIRST[shape] + (1000 if remaining else 0) + i // 50
         group = [{**p, "case": j} for j, p in enumerate(selected[i : i + 50])]
         write_json(folder / f"pusht-{seed}.json", group)
         panels[seed] = len(group)
@@ -157,8 +158,11 @@ if __name__ == "__main__":
         "--reset-panel", type=int, choices=(701, 702, 703, 801, 802, 803, 901, 902, 903)
     )
     group.add_argument("--shape", choices=tuple(FIRST))
+    p.add_argument("--remaining", action="store_true", help="Register eligible shape windows after the original 150")
     args = p.parse_args()
+    if args.remaining and not args.shape:
+        p.error("--remaining requires --shape")
     if args.shape:
-        register_shape(args.shape)
+        register_shape(args.shape, args.remaining)
     else:
         register_resets(args.reset_panel)

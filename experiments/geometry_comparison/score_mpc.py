@@ -11,6 +11,7 @@ import cv2
 from physical_cases import ROOT, STUDY, RoomCase, PushCase, ShapeTransferCase
 from fit_matched import stats, json_write
 from variants import MODEL_TYPES, JointWorld
+from projected_world import ProjectedWorld
 
 
 def load_model(checkpoint, task):
@@ -178,7 +179,10 @@ class Costs:
                 return error[:, :, -1], (error * self.w).sum(-1)
             similarity = scale / (scale + error)
             return error[:, :, -1], -(similarity * self.w).sum(-1)
-        diff = (trajectory - self.g[:, None, None]).square().mean(-1)
+        if isinstance(self.model, ProjectedWorld):
+            diff=self.model.goal_distance(trajectory,self.g[:, None, None])
+        else:
+            diff = (trajectory - self.g[:, None, None]).square().mean(-1)
         return diff[:, :, -1], (diff * self.w).sum(-1)
 
     def setup(self, h, g, p):
@@ -209,6 +213,7 @@ def evaluate(
     metric="euclidean",
     proposal="commands",
     calibration_episode=0,
+    orientation="training",
 ):
     if heldout_shape and (task != "pusht" or goal_source != "replay"):
         raise ValueError("Held-out geometries require a feasible replay goal in PushT")
@@ -224,6 +229,15 @@ def evaluate(
     torch.set_num_threads(1)
     torch.set_float32_matmul_precision("high")
     model, slow = load_model(checkpoint, task)
+    if orientation == "episode":
+        from region_dynamics import EpisodeOrientation, ImageEncoder
+
+        encoder = getattr(model, "world", model).encoder
+        if not isinstance(encoder, ImageEncoder) or type(encoder).forward is not ImageEncoder.forward:
+            raise ValueError("Episode orientation requires a visual angular-template encoder")
+        if members != 1 or readout != "observer" or metric != "euclidean":
+            raise ValueError("Episode orientation uses one observer and Euclidean planning")
+
     scale_info = (
         transition_scale(
             model,
@@ -263,7 +277,12 @@ def evaluate(
     std = units_std / scale
     checkpoint_config = json.loads((checkpoint / "config.json").read_text())
     checkpoint_config = checkpoint_config.get("inner", checkpoint_config)
-    if "action_mean" in checkpoint_config and "action_std" in checkpoint_config:
+    if isinstance(model,ProjectedWorld):
+        # The dataset loader already normalizes PushT and TwoRoom actions. The two
+        # constructor buffers describe an internal linear layer, not external action units.
+        gain=np.ones_like(units_std)
+        bias=np.zeros_like(units_mean)
+    elif "action_mean" in checkpoint_config and "action_std" in checkpoint_config:
         # A calibrated copy may live outside the training directory. Its declared raw action
         # units travel with the weights and are independent of the checkpoint's path.
         trained_mean = np.float32(checkpoint_config["action_mean"])
@@ -308,6 +327,9 @@ def evaluate(
             for p in group
         ]
         try:
+            if orientation == "episode":
+                tracker = EpisodeOrientation()
+                encoder.episode_orientation = tracker
             h = (
                 encode(model, slow, [w.start() for w in worlds], nuisance, readout)[
                     :, None
@@ -315,7 +337,11 @@ def evaluate(
                 .expand(-1, 3, -1)
                 .contiguous()
             )
+            if orientation == "episode":
+                tracker.reading_goal = True
             g = encode(model, slow, [w.goal() for w in worlds], nuisance, readout)
+            if orientation == "episode":
+                tracker.reading_goal = False
             b = len(group)
             prev = gt(-mean / std).expand(b, 2, 10).contiguous()
             # Each episode owns its draws; cases remain paired when other cases finish early.
@@ -429,6 +455,7 @@ def evaluate(
             metric=metric,
             transition_scale=scale_info[:3] if scale_info is not None else None,
             proposal=proposal,
+            orientation=orientation,
             calibration_episode=calibration_episode,
             readout=readout,
             members=members,
@@ -488,6 +515,7 @@ if __name__ == "__main__":
     )
     p.add_argument("--proposal", choices=("commands", "cosine"), default="commands")
     p.add_argument("--calibration-episode", type=int, default=0)
+    p.add_argument("--orientation", choices=("training", "episode"), default="training")
     a = p.parse_args()
     with torch.inference_mode():
         evaluate(
@@ -505,4 +533,5 @@ if __name__ == "__main__":
             a.metric,
             a.proposal,
             a.calibration_episode,
+            a.orientation,
         )

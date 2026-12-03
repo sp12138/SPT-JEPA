@@ -529,7 +529,72 @@
       ],
       "trials_per_seed": 150,
       "limits": "Structured planar motion and a train-clip appearance reference; held-out object geometry remains difficult.",
-      "report": "docs/pusht-action-conditioned-planning.md"
+      "report": "docs/pusht-action-conditioned-planning.md",
+      "first_frame_orientation_50k": {
+        "source": "runs/geometry_paper_compare/{norm-energy-shapes-dec3,start-reference-eval,confirm-shape-rest}",
+        "readout": "--orientation episode; same task-trained checkpoints, 3 initialization seeds",
+        "ordered_cohorts": {
+          "native": {
+            "before": 431,
+            "after": 428,
+            "trials": 450
+          },
+          "T": {
+            "before": 420,
+            "after": 414,
+            "trials": 450
+          },
+          "L": {
+            "before": 331,
+            "after": 320,
+            "trials": 435
+          },
+          "Z": {
+            "before": 106,
+            "after": 245,
+            "trials": 450
+          },
+          "small_tee": {
+            "before": 189,
+            "after": 237,
+            "trials": 450
+          },
+          "reserved": {
+            "before": 82,
+            "after": 201,
+            "trials": 381
+          }
+        },
+        "boundary": "Disjoint goal windows, shared recorded trajectories. L and original T lose successes.",
+        "strict_tworoom": [
+          434,
+          450
+        ],
+        "angle_diagnostic": {
+          "windows_per_shape": 50,
+          "seed": 1,
+          "Z_median_abs_change_degrees": [
+            20.88,
+            0.8
+          ],
+          "source": "runs/geometry_paper_compare/release-ref/angle-diagnostic.json"
+        }
+      }
+    },
+    "pusht_region_projected_effects": {
+      "training_recipe": "fit_projected.py TASK 128 SEED UPDATES",
+      "inputs": "One-task factual RGB and executed commands, sample-level loss. MetaWorld uses the shared 50-task log.",
+      "pusht_5000_seed123": [
+        135,
+        137,
+        138
+      ],
+      "trials_per_seed": 150,
+      "pusht_25000_seed1": 141,
+      "tworoom_25000_seed1": 149,
+      "evaluation": "score_mpc.py, dataset-normalized action inputs; use projected-score-v2 or release-projected-v1",
+      "source": "runs/geometry_paper_compare/{training-projected,projected-score,projected-shapes}",
+      "boundary": "Task-specific weights, training-clip appearance binding and a planar visual reference. No robust result on hard MetaWorld."
     }
   }
 }
