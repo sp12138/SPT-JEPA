@@ -43,13 +43,14 @@ class Substep(nn.Module):
         nn.init.zeros_(self.output.weight)
         nn.init.zeros_(self.output.bias)
 
-    def forward(self, history, action):
+    def forward(self, history, action, return_motion=False):
+        raw_steps = action.shape[-1] // 2
         fields = self.fields
         poses = history[..., : 4 * fields].unflatten(-1, (fields, 4))
         recent = poses[..., -1, :, :]
         before = poses[..., -2, :, :]
         pos, axes = recent[..., :2], recent[..., 2:]
-        velocity = (pos - before[..., :2]) / 5
+        velocity = (pos - before[..., :2]) / raw_steps
         relative = local_vec(axes, before[..., 2:])
         # An image-symmetric region has no observable direction of rotation.
         # Mask the input before atan2 so its undefined derivative never enters learning.
@@ -60,7 +61,7 @@ class Substep(nn.Module):
         cosine = torch.where(
             observed, relative[..., 0], torch.ones_like(relative[..., 0])
         )
-        angular = torch.atan2(sine, cosine) / 5
+        angular = torch.atan2(sine, cosine) / raw_steps
         scene = history[..., -1, 4 * fields :]
         context = self.context_projection(scene[..., : self.context])
         contour = (
@@ -69,8 +70,10 @@ class Substep(nn.Module):
             else None
         )
         commands = (
-            action.unflatten(-1, (5, 2)) * self.std + self.mean
+            action.unflatten(-1, (raw_steps, 2)) * self.std + self.mean
         ) / self.std.mean()
+        if return_motion:
+            total_spin = torch.zeros_like(angular)
         for u in commands.unbind(-2):
             axis = axes[..., self.anchor, :]
             fallback = torch.zeros_like(axis)
@@ -113,8 +116,12 @@ class Substep(nn.Module):
             delta = self.output(h).float().unflatten(-1, (fields, 3))
             velocity = free + global_vec(delta[..., :2], directions)
             angular = delta[..., 2]
+            if return_motion:
+                total_spin = total_spin + angular
             pos = pos + velocity
             axes = global_vec(axes, torch.stack((angular.cos(), angular.sin()), -1))
+        if return_motion:
+            return pos, total_spin, scene
         return torch.cat((torch.cat((pos, axes), -1).flatten(-2), scene), -1)
 
 

@@ -277,7 +277,7 @@ class SurfaceEncoder(ImageEncoder):
         nn.init.zeros_(self.spatial[-1].weight)
         nn.init.zeros_(self.spatial[-1].bias)
 
-    def finish(self, pose, ctx, w, center, axis):
+    def finish(self, pose, ctx, w, center, axis, ratio=None):
         if self.resolution == 0:
             return super().finish(pose, ctx, w, center, axis)
         ref = axis[:, self.anchor]
@@ -287,7 +287,8 @@ class SurfaceEncoder(ImageEncoder):
             ref.norm(dim=-1, keepdim=True) > 0.01, F.normalize(ref, dim=-1), default
         )
         xy = center[:, self.anchor, None, None, :] + global_vec(
-            self.grid, ref[:, None, None, :]
+            self.grid if ratio is None else self.grid * ratio[:, None, None, :],
+            ref[:, None, None, :],
         )
         image = w[:, self.anchor : self.anchor + 1].unflatten(-1, (64, 64))
         occupancy = F.grid_sample(
@@ -507,9 +508,14 @@ class EnergyWorld(SurfaceWorld):
             next_state = self.head.expectation(history, free, moved, p, scene)
             if step in selected:
                 target = z[:, 3 + selected.index(step), : 4 * self.fields].detach()
-                d0 = torch.linalg.vector_norm(free - target, dim=-1, keepdim=True)
-                d1 = torch.linalg.vector_norm(moved - target, dim=-1, keepdim=True)
-                diversity = torch.linalg.vector_norm(moved - free, dim=-1, keepdim=True)
+                e0, e1, between = free - target, moved - target, moved - free
+                if hasattr(self, "training_chart"):
+                    e0, e1, between = (
+                        error @ self.training_chart for error in (e0, e1, between)
+                    )
+                d0 = torch.linalg.vector_norm(e0, dim=-1, keepdim=True)
+                d1 = torch.linalg.vector_norm(e1, dim=-1, keepdim=True)
+                diversity = torch.linalg.vector_norm(between, dim=-1, keepdim=True)
                 loss.append(
                     ((1 - p) * d0 + p * d1 - p * (1 - p) * diversity)
                     / math.sqrt(4 * self.fields)

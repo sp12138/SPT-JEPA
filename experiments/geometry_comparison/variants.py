@@ -4,6 +4,9 @@ import torch
 from torch import nn
 import torch.nn.functional as F
 
+from harmonic_world import HarmonicWorld
+from steerable_step import SteerableWorld, LearnedFieldWorld, UnitWorld
+from angular_fields import AngularWorld
 from coordinates import CalibratedWorld
 from region_dynamics import SurfaceWorld, EnergyWorld, SupportedEnergyWorld
 from substep_world import SubstepWorld, SupportedSubstepWorld
@@ -176,8 +179,15 @@ class JointWorld(nn.Module):
         )
 
 
+
+
 MODEL_TYPES = {
     "coordinates.CalibratedWorld": CalibratedWorld,
+    "harmonic.HarmonicWorld": HarmonicWorld,
+    "angular.World": AngularWorld,
+    "units.World": UnitWorld,
+    "learned.World": LearnedFieldWorld,
+    "steer.World": SteerableWorld,
     "support.Energy": SupportedEnergyWorld,
     "support.Sub": SupportedSubstepWorld,
     "substep.SubstepWorld": SubstepWorld,

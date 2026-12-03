@@ -39,6 +39,65 @@ REGIONS = {
     "energy-surface-large-color": (640, True, 17, True),
 }
 
+STEER = {
+    "steer-32": 32,
+    "steer-64": 64,
+    "steer-128": 128,
+    "steer-320": 320,
+    "steer-raw64": 64,
+}
+LOCALMAP = {
+    "localmap-32": 32,
+    "localmap-64": 64,
+    "localmap-128": 128,
+    "localmap-view64": 64,
+    "localmap-order64": 64,
+}
+UNIT = {"units-32": 32, "units-64": 64, "units-128": 128, "units-raw64": 64}
+ANGLES = {
+    "mode-1w32": (1, 32),
+    "mode-3w64": (3, 64),
+    "mode-6w128": (6, 128),
+    "mode-8w320": (8, 320),
+    "mode-1w64": (1, 64),
+    "mode-6w64": (6, 64),
+    "mode-raw3w64": (3, 64),
+}
+STEER.update({k: w for k, (order, w) in ANGLES.items()})
+STEER.update(UNIT)
+STEER.update(LOCALMAP)
+REGIONS.update({k: (w, True, 17, False) for k, w in STEER.items()})
+
+LOADER = {
+    "loader-energy": "energy-surface-color",
+    "loader-stable": "stable-small",
+    "loader-support": "support-substep",
+    "allprefix-support": "support-substep",
+    "zerofixed-support": "support-substep",
+}
+RATES = {
+    "mixrate-support64": "support-substep",
+    "mixrate-support128": "support-substep-wide",
+    "mixrate-support320": "support-substep-320",
+    "mixrate-fields64": "localmap-64",
+    "mixrate-fields128": "localmap-128",
+    "rate5-fields64": "localmap-64",
+}
+REGIONS["support-substep-320"] = (320, True, 17, False)
+LOADER.update(RATES)
+REGIONS.update({name: REGIONS[recipe] for name, recipe in LOADER.items()})
+
+HARMONICS = {"harmonic": 128, "harmonic-wide": 320, "harmonic-small": 64}
+REGIONS.update({k: (w, True, 17, True) for k, w in HARMONICS.items()})
+
+NORMALIZED = {
+    "norm-fields32": "localmap-32",
+    "norm-fields64": "localmap-64",
+    "norm-fields128": "localmap-128",
+    "norm-substep64": "support-substep",
+    "norm-energy128": "energy-surface-color",
+}
+REGIONS.update({k: REGIONS[v] for k, v in NORMALIZED.items()})
 FIELD_COUNTS = {"cells8": 8, "cells64": 64}
 METHODS = [
     *REGIONS,
@@ -127,31 +186,67 @@ def train(task, kind, seed, end, phase="all", member=0, cooldown_parent=None):
             config["fields"] = FIELD_COUNTS[kind]
     variable_prefix = family in {"prefix", "mass", "ordered", "moving"}
     if kind in REGIONS:
-        if phase != "zero":
+        recipe = NORMALIZED.get(kind, LOADER.get(kind, kind))
+        if kind in LOADER:
+            required = "zero" if kind == "zerofixed-support" else "all"
+            if phase != required:
+                raise ValueError(f"{kind} requires --phase {required}")
+            variable_prefix = kind == "allprefix-support"
+        elif phase != "zero":
             raise ValueError("The region-motion recipes use --phase zero")
         width, canonical, resolution, probabilistic = REGIONS[kind]
         episode = slice(int(offsets[0]), int(offsets[0] + lengths[0]))
         clip = np.load(data / "rgb64.npy", mmap_mode="r")[episode][::5].copy()
         clip = torch.from_numpy(clip).permute(0, 3, 1, 2)
-        config = calibration(clip, canonical)
-        config.update(
-            width=width,
-            context=32,
-            canonical=canonical,
-            action_mean=mean.tolist(),
-            action_std=std.tolist(),
-        )
-        raw_actions = np.load(data / "action.npy", mmap_mode="r")[episode].copy()
-        config["response"] = initial_response(clip, raw_actions, config)
-        config["resolution"] = resolution
-        target = "energy.EnergyWorld" if probabilistic else "probe.SurfaceWorld"
-        if kind.startswith("stable-"):
-            target = "substep.SubstepWorld"
-        if kind.startswith("support-"):
-            config.update(calibrate_support(config, appearance(clip, canonical)))
-            target = "support.Energy" if probabilistic else "support.Sub"
+        if recipe in STEER or recipe in HARMONICS:
+            from harmonic_world import initialize_harmonics
+
+            commands = np.load(data / "action.npy", mmap_mode="r")[episode].copy()
+            config = initialize_harmonics(clip, commands, mean, std, width, canonical)
+            if (
+                recipe not in ("steer-raw64", "units-raw64", "mode-raw3w64")
+                and recipe not in LOCALMAP
+                and recipe not in HARMONICS
+            ):
+                config.update(calibrate_support(config, appearance(clip, canonical)))
+            target = "units.World" if kind in UNIT else "steer.World"
+            if recipe in HARMONICS:
+                target = "harmonic.HarmonicWorld"
+            if kind in ANGLES:
+                target = "angular.World"
+                config["orders"] = ANGLES[kind][0]
+            if recipe in LOCALMAP:
+                target = "learned.World"
+                config["sorted_input"] = kind == "localmap-order64"
+        else:
+            config = calibration(clip, canonical)
+            config.update(
+                width=width,
+                context=32,
+                canonical=canonical,
+                action_mean=mean.tolist(),
+                action_std=std.tolist(),
+            )
+            raw_actions = np.load(data / "action.npy", mmap_mode="r")[episode].copy()
+            config["response"] = initial_response(clip, raw_actions, config)
+            config["resolution"] = resolution
+            target = "energy.EnergyWorld" if probabilistic else "probe.SurfaceWorld"
+            if recipe.startswith("stable-"):
+                target = "substep.SubstepWorld"
+            if recipe.startswith("support-"):
+                config.update(calibrate_support(config, appearance(clip, canonical)))
+                target = "support.Energy" if probabilistic else "support.Sub"
     model = MODEL_TYPES[target](**config).cuda()
     model.encoder.to(memory_format=torch.channels_last)
+    if kind in NORMALIZED:
+        from coordinates import transition_whitening
+
+        dims = model.fields * (8 if recipe in STEER else 4)
+        with torch.no_grad():
+            initial = model.tokens(clip.cuda())[..., :dims]
+            model.training_chart = transition_whitening(
+                initial[1:] - initial[:-1]
+            ).float()
     if kind in REGIONS:
         opts = [torch.optim.AdamW(model.parameters(), lr=3e-4, fused=True)]
         sched = None
@@ -220,7 +315,7 @@ def train(task, kind, seed, end, phase="all", member=0, cooldown_parent=None):
         kind=kind,
         seed=seed,
         batch=32,
-        raw_stride=5,
+        raw_stride="uniform integer in [1,5]" if kind.startswith("mixrate-") else 5,
         history=3,
         predicted_future_frames=(
             "remaining factual suffix, 1 to 3" if variable_prefix else 1
@@ -276,6 +371,8 @@ def train(task, kind, seed, end, phase="all", member=0, cooldown_parent=None):
                 ),
             )
         model.load_state_dict(st["model"])
+        if kind in NORMALIZED:
+            model.training_chart = st["training_chart"].to(gpu)
         for op, sv in zip(opts, st["optimizers"]):
             op.load_state_dict(sv)
         if sched:
@@ -294,9 +391,16 @@ def train(task, kind, seed, end, phase="all", member=0, cooldown_parent=None):
     for step in range(first + 1, end + 1):
         rng = np.random.default_rng([22873, seed, step])
         win = starts[rng.integers(len(starts), size=32)]
+        if kind.startswith("mixrate-"):
+            # Equal numbers of RGB observations and updates. Only the distance between them changes.
+            frame_stride = int(
+                np.random.default_rng([41971, seed, step]).integers(1, 6)
+            )
+            frame_offsets = np.arange(4) * frame_stride
+            action_offsets = np.arange(3 * frame_stride)
         rows = win[:, None] + frame_offsets
         controls = (
-            torch.from_numpy(a[win[:, None] + action_offsets]).cuda().reshape(32, 3, 10)
+            torch.from_numpy(a[win[:, None] + action_offsets]).cuda().reshape(32, 3, -1)
         )
         if slow:
             x = torch.from_numpy(pixels[rows]).cuda()
@@ -320,7 +424,31 @@ def train(task, kind, seed, end, phase="all", member=0, cooldown_parent=None):
                     )
             applied = controls[:, prefix - 1 :]
             if kind in REGIONS:
-                if probabilistic:
+                if kind == "localmap-view64":
+                    # A single camera per physical clip. No external images, labels or batch statistics.
+                    gain = (
+                        (
+                            torch.rand(
+                                (len(x), 1, 3, 1, 1), device=x.device, generator=views
+                            )
+                            - 0.5
+                        )
+                        .mul(0.8)
+                        .exp()
+                    )
+                    x = (x.float() / 255).pow(gain)
+                if kind in NORMALIZED and not probabilistic:
+                    batch, frames = x.shape[:2]
+                    z = model.tokens(x.flatten(0, 1)).unflatten(0, (batch, frames))
+                    with torch.autocast("cuda", dtype=torch.bfloat16):
+                        pred = model.simulate(z[:, :3], applied)
+                    error = (
+                        pred[..., :dims] - z[:, 3:, :dims].detach()
+                    ) @ model.training_chart
+                    loss = error.square().mean(-1).add(1e-10).sqrt().mean()
+                elif recipe in STEER:
+                    loss = model.consequence_loss(x, applied)
+                elif probabilistic:
                     loss = model.energy_loss(x, applied)
                 else:
                     batch, frames = x.shape[:2]
@@ -366,19 +494,35 @@ def train(task, kind, seed, end, phase="all", member=0, cooldown_parent=None):
         if step in MILESTONES or step == end:
             folder = out / f"step-{step:06d}"
             folder.mkdir(exist_ok=True)
-            atomic_save(model.state_dict(), folder / "weights.pt")
-            json_write(
-                folder / "config.json",
-                dict(
-                    _target_=target,
-                    **config,
-                ),
-            )
+            config_out = dict(_target_=target, **config)
+            weights = model.state_dict()
+            if kind in NORMALIZED:
+                # Export the same geometry used in the loss. The ordinary Euclidean planner consumes it directly.
+                w = model.training_chart.detach().cpu()
+                config_out = dict(
+                    _target_="coordinates.CalibratedWorld",
+                    inner=config_out,
+                    transform=w.tolist(),
+                    spread=bool(probabilistic),
+                )
+                weights = {"world." + k: v for k, v in weights.items()}
+                weights.update(
+                    project=w,
+                    unproject=torch.linalg.inv(w.double()).float(),
+                    spread_scale=w.square().sum().div(len(w)).sqrt(),
+                )
+            atomic_save(weights, folder / "weights.pt")
+            json_write(folder / "config.json", config_out)
             atomic_save(
                 dict(
                     identity=identity,
                     step=step,
                     model=model.state_dict(),
+                    **(
+                        {"training_chart": model.training_chart.detach().cpu()}
+                        if kind in NORMALIZED
+                        else {}
+                    ),
                     optimizers=[o.state_dict() for o in opts],
                     scheduler=sched.state_dict() if sched else None,
                     moments=moments.get_state(),

@@ -302,7 +302,19 @@
         ],
         "hard_reset_successes": 711,
         "hard_reset_trials": 900,
-        "comparison": "Changes the planner cost. Original horizon, replanning, actions, optimizer and CEM budget remain paired."
+        "comparison": "Changes the planner cost. Original horizon, replanning, actions, optimizer and CEM budget remain paired.",
+        "full_covariance": {
+          "recorded_goal_successes": 11572,
+          "recorded_goal_trials": 11934,
+          "independent_hard_resets_901_to_903": {
+            "original": 669,
+            "scalar_bounded": 706,
+            "covariance_linear": 725,
+            "covariance_bounded": 731,
+            "trials": 900
+          },
+          "step": 50000
+        }
       },
       "linear_transition_readout": {
         "calibrator": "experiments/geometry_comparison/calibrate_coordinates.py",
@@ -332,9 +344,35 @@
             145,
             146,
             144
-          ]
+          ],
+          "recorded_goals_per_seed": 1989,
+          "recorded_goal_successes": [
+            1915,
+            1917,
+            1924,
+            1922,
+            1911,
+            1918
+          ],
+          "joint_motion_subset_per_seed": 536,
+          "joint_motion_success_percent": 94.99
         },
-        "panels": "Per training seed, 150 start/goal plans across three planning seeds. 21 validation trajectories."
+        "panels": "Per training seed, 150 start/goal plans across three planning seeds. 21 validation trajectories.",
+        "public_window_loader": {
+          "training_recipe": "fit_matched.py pusht loader-energy SEED --phase all --until 50000; then calibrate_coordinates.py on the training clip",
+          "four_frame_windows": 1981721,
+          "context_frames": 3,
+          "predicted_frames": 1,
+          "successes": 868,
+          "trials": 900,
+          "training_seeds": 6
+        },
+        "tworoom_50k": {
+          "successes": 447,
+          "trials": 450,
+          "training_seeds": 3,
+          "separately_trained": true
+        }
       }
     },
     "pusht_shared_transition_coordinates": {
@@ -362,7 +400,11 @@
       ],
       "comparison": "Published Slow SVReg Table 1: 87.3%; Fig. 11 approx. 89.3% at 50k. Same source dataset and announced control budget. Exact paper task list and cost-switch round unknown.",
       "limits": "Planar region-motion prior, 64px visual input, phase-zero windows. Wider networks do not uniformly achieve higher closed-loop success.",
-      "report": "docs/pusht-action-conditioned-planning.md"
+      "report": "docs/pusht-action-conditioned-planning.md",
+      "confirmation401_successes": 878,
+      "confirmation401_trials": 900,
+      "tworoom_separately_trained_successes": 442,
+      "tworoom_trials": 450
     }
   }
 }
