@@ -4,6 +4,7 @@ import torch
 from torch import nn
 import torch.nn.functional as F
 
+from intrinsic_world import IntrinsicWorld
 from projected_world import ProjectedWorld
 from harmonic_world import HarmonicWorld
 from steerable_step import SteerableWorld, LearnedFieldWorld, UnitWorld
@@ -195,6 +196,7 @@ MODEL_TYPES = {
     "probe.SurfaceWorld": SurfaceWorld,
     "energy.EnergyWorld": EnergyWorld,
     "projected.World": ProjectedWorld,
+    "intrinsic.World": IntrinsicWorld,
     "moving_frame.MovingFrameWorld": MovingFrameWorld,
     "context_wave.ContextWave": ContextWave,
     "world_model.WorldModel": WorldModel,

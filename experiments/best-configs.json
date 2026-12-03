@@ -594,7 +594,64 @@
       "tworoom_25000_seed1": 149,
       "evaluation": "score_mpc.py, dataset-normalized action inputs; use projected-score-v2 or release-projected-v1",
       "source": "runs/geometry_paper_compare/{training-projected,projected-score,projected-shapes}",
-      "boundary": "Task-specific weights, training-clip appearance binding and a planar visual reference. No robust result on hard MetaWorld."
+      "boundary": "Task-specific weights, training-clip appearance binding and a planar visual reference. No robust result on hard MetaWorld.",
+      "pusht_50000_seed123": [
+        145,
+        145,
+        141
+      ],
+      "pusht_100000_seed123": [
+        142,
+        140,
+        141
+      ],
+      "pusht_150000_seed123": [
+        141,
+        140,
+        143
+      ]
+    },
+    "pusht_region_intrinsic_affine": {
+      "recipe": "fit_projected.py TASK 128 SEED STEPS --model-type intrinsic",
+      "inputs": "From scratch. One ordinary factual initialization clip per task, joint RGB visual and action-conditioned dynamics updates. No action targets, pretrained teachers, pixel reconstruction or cross-sample regularizer.",
+      "width": 128,
+      "pusht_parameters": 104713,
+      "pusht_5000_seed123": [
+        132,
+        132,
+        136
+      ],
+      "pusht_25000_seed123": [
+        143,
+        137,
+        143
+      ],
+      "pusht_50000_seed123": [
+        142,
+        141,
+        137
+      ],
+      "pusht_50000_recorded_reserved_seed123": [
+        148,
+        142,
+        143
+      ],
+      "trials_per_seed": 150,
+      "tworoom_25000_successes_and_trials": [
+        149,
+        150
+      ],
+      "pusht_unseen_shape_Z_5000": {
+        "successes_per_seed": [
+          93,
+          93,
+          98
+        ],
+        "trials_per_seed": 127
+      },
+      "evaluation": "Same published CEM budget and joint success rule on locally registered PushT cases. TwoRoom separately trained. Independent trajectory count is smaller than the number of windows.",
+      "source": "runs/geometry_paper_compare/{training-intrinsic,intrinsic-eval,intrinsic-transfer,intrinsic-recorded,meta-followup}",
+      "boundary": "Color support from one clip and local image-plane deformation assume visible distinguishable regions. 0/18 additional hard MetaWorld starts at 25k. No general monotonic size/time scaling claim."
     }
   }
 }

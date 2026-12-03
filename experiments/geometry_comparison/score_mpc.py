@@ -11,6 +11,7 @@ import cv2
 from physical_cases import ROOT, STUDY, RoomCase, PushCase, ShapeTransferCase
 from fit_matched import stats, json_write
 from variants import MODEL_TYPES, JointWorld
+from intrinsic_world import IntrinsicWorld
 from projected_world import ProjectedWorld
 
 
@@ -179,7 +180,7 @@ class Costs:
                 return error[:, :, -1], (error * self.w).sum(-1)
             similarity = scale / (scale + error)
             return error[:, :, -1], -(similarity * self.w).sum(-1)
-        if isinstance(self.model, ProjectedWorld):
+        if isinstance(self.model, (ProjectedWorld, IntrinsicWorld)):
             diff=self.model.goal_distance(trajectory,self.g[:, None, None])
         else:
             diff = (trajectory - self.g[:, None, None]).square().mean(-1)
@@ -232,7 +233,7 @@ def evaluate(
     if orientation == "episode":
         from region_dynamics import EpisodeOrientation, ImageEncoder
 
-        encoder = getattr(model, "world", model).encoder
+        encoder = getattr(getattr(model, "world", model), "encoder", None)
         if not isinstance(encoder, ImageEncoder) or type(encoder).forward is not ImageEncoder.forward:
             raise ValueError("Episode orientation requires a visual angular-template encoder")
         if members != 1 or readout != "observer" or metric != "euclidean":
@@ -269,7 +270,7 @@ def evaluate(
         model = JointWorld(
             [model, *[load_model(path, task)[0] for path in siblings]]
         ).eval()
-    if slow and readout == "reference":
+    if readout == "reference" and (slow or not hasattr(model, "reference")):
         raise ValueError("The reference readout is defined only for the SPT observer")
     units_mean, units_std = stats(task, None)
     scale = 100.0 if task == "pusht" else 1.0
@@ -277,7 +278,7 @@ def evaluate(
     std = units_std / scale
     checkpoint_config = json.loads((checkpoint / "config.json").read_text())
     checkpoint_config = checkpoint_config.get("inner", checkpoint_config)
-    if isinstance(model,ProjectedWorld):
+    if isinstance(model, (ProjectedWorld, IntrinsicWorld)):
         # The dataset loader already normalizes PushT and TwoRoom actions. The two
         # constructor buffers describe an internal linear layer, not external action units.
         gain=np.ones_like(units_std)

@@ -7,7 +7,8 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 from fit_matched import stats, atomic_save, json_write
-from projected_world import ProjectedWorld, configuration
+from projected_world import ProjectedWorld, configuration as projected_configuration
+from intrinsic_world import IntrinsicWorld, configuration as intrinsic_configuration
 from paths import ROOT, STUDY
 
 
@@ -83,7 +84,12 @@ def dataset(task):
     return pixels, controls, windows, first_length
 
 
-def run(task, width, seed, end):
+def run(task, width, seed, end, model_type="projected"):
+    classes = {
+        "projected": (ProjectedWorld, projected_configuration),
+        "intrinsic": (IntrinsicWorld, intrinsic_configuration),
+    }
+    world_class, configuration = classes[model_type]
     torch.set_num_threads(2)
     torch.set_float32_matmul_precision("highest")
     torch.manual_seed(seed)
@@ -91,11 +97,11 @@ def run(task, width, seed, end):
     images, actions, windows, n = dataset(task)
     clip = images[:n].permute(0, 3, 1, 2)
     config = configuration(clip, actions[:n], width)
-    model = ProjectedWorld(**config).cuda()
+    model = world_class(**config).cuda()
     with torch.no_grad():
         model.fit_units(clip, actions[:n])
     opt = torch.optim.AdamW(model.parameters(), lr=3e-4, fused=True)
-    out = STUDY / "training-projected" / task / f"w{width}-seed{seed}"
+    out = STUDY / f"training-{model_type}" / task / f"w{width}-seed{seed}"
     assert not any(p.is_symlink() for p in (out, *out.parents))
     out.mkdir(exist_ok=True, parents=True)
     meta = dict(
@@ -109,7 +115,9 @@ def run(task, width, seed, end):
         source=__file__,
         parameter_count=sum(p.numel() for p in model.parameters()),
     )
-    json_write(out / "config.json", meta)
+    card = out / "config.json"
+    if card.exists() and json.loads(card.read_text()) != meta:
+        raise ValueError(f"Existing run has different training provenance: {out}")
     ck = out / "resume.pt"
     step = 0
     if ck.is_file():
@@ -120,6 +128,8 @@ def run(task, width, seed, end):
         torch.set_rng_state(state["cpu_rng"])
         torch.cuda.set_rng_state(state["gpu_rng"])
         step = state["step"]
+    if not card.exists():
+        json_write(card, meta)
     start = time.monotonic()
     while step < end:
         step += 1
@@ -148,7 +158,9 @@ def run(task, width, seed, end):
             dest = out / f"step-{step:06}"
             dest.mkdir(exist_ok=True)
             atomic_save(model.state_dict(), dest / "weights.pt")
-            json_write(dest / "config.json", dict(_target_="projected.World", **config))
+            json_write(
+                dest / "config.json", dict(_target_=f"{model_type}.World", **config)
+            )
             atomic_save(
                 dict(
                     step=step,
@@ -170,4 +182,7 @@ if __name__ == "__main__":
     p.add_argument("width", type=int)
     p.add_argument("seed", type=int)
     p.add_argument("end", type=int)
+    p.add_argument(
+        "--model-type", choices=("projected", "intrinsic"), default="projected"
+    )
     run(**vars(p.parse_args()))
