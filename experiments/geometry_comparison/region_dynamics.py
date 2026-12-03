@@ -38,7 +38,28 @@ def global_vec(x, axis):
     return torch.stack((a * u - b * v, b * u + a * v), -1)
 
 
-def discover(frame, clip):
+def registered_travel(weights, mass, clip_shape):
+    """Measure how far a region moves when translation improves visible overlap."""
+    maps = weights.reshape(clip_shape)
+    height, width = maps.shape[-2:]
+    padded = (2 * height, 2 * width)
+    spectrum = np.fft.rfft2(maps, s=padded, axes=(-2, -1))
+    reference = spectrum[int(mass.argmax())].conj()
+    overlap = np.fft.irfft2(spectrum * reference, s=padded, axes=(-2, -1)).real
+    peak_index = overlap.reshape(len(weights), -1).argmax(1)
+    row, col = np.unravel_index(peak_index, padded)
+    peak = overlap[np.arange(len(weights)), row, col]
+    dy = np.where(row <= height, row, row - 2 * height)
+    dx = np.where(col <= width, col, col - 2 * width)
+
+    # Occlusion alone can move a centroid. Give a displacement credit only to
+    # the extent that it aligns more of the support than zero displacement.
+    improvement = (1 - overlap[:, 0, 0] / np.maximum(peak, 1e-8)).clip(0, 1)
+    shifts = np.stack((dx, dy), -1) * improvement[:, None]
+    return np.linalg.norm(shifts[:, None] - shifts[None, :], axis=-1).max()
+
+
+def discover(frame, clip, *, registered=False):
     """Identify observable color modes in one training trajectory. No physical labels."""
     frame = np.asarray(frame, dtype=np.float32)
     q = np.rint(frame / 16).astype(int)
@@ -65,8 +86,11 @@ def discover(frame, clip):
         mass = weights.sum(1)
         if np.min(mass) <= 0:
             continue
-        centers = weights @ xy / mass[:, None]
-        travel = np.linalg.norm(centers[:, None] - centers[None, :], axis=-1).max()
+        if registered:
+            travel = registered_travel(weights, mass, clip.shape[:3])
+        else:
+            centers = weights @ xy / mass[:, None]
+            travel = np.linalg.norm(centers[:, None] - centers[None, :], axis=-1).max()
         if travel > np.sqrt(mass.mean() / np.pi):
             moving.append(i)
     if not moving:

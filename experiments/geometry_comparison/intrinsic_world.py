@@ -14,10 +14,10 @@ from coordinates import transition_whitening
 from region_dynamics import appearance, discover
 
 
-def configuration(frames, actions, width):
+def configuration(frames, actions, width, *, registered=False):
     rgb = appearance(frames, True).mul(255).permute(0, 2, 3, 1).cpu().numpy()
     try:
-        colors, radii = discover(rgb[0], rgb)
+        colors, radii = discover(rgb[0], rgb, registered=registered)
     except ValueError:
         # On a stationary clip, use the most frequent visible appearance modes.
         bins = np.rint(rgb[0].reshape(-1, 3) / 16).astype(int)

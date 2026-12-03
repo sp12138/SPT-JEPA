@@ -3,6 +3,7 @@
 import argparse
 import json
 import time
+from functools import partial
 import numpy as np
 import torch
 from torch.nn import functional as F
@@ -84,10 +85,31 @@ def dataset(task):
     return pixels, controls, windows, first_length
 
 
-def run(task, width, seed, end, model_type="projected"):
+def calibration_span(task, episode):
+    """Locate a training episode in the stride-five array without resampling any windows."""
+    index = offset = 0
+    for _, _, episodes in sources(task):
+        for _, raw_length in episodes:
+            if raw_length < 20:
+                continue
+            length = (int(raw_length) + 4) // 5
+            if index == episode:
+                return offset, length
+            offset += length
+            index += 1
+    raise ValueError(
+        f"Calibration episode {episode} is outside the {index} training episodes"
+    )
+
+
+def run(task, width, seed, end, model_type="projected", calibration_episode=0):
     classes = {
         "projected": (ProjectedWorld, projected_configuration),
         "intrinsic": (IntrinsicWorld, intrinsic_configuration),
+        "intrinsic-material": (
+            IntrinsicWorld,
+            partial(intrinsic_configuration, registered=True),
+        ),
     }
     world_class, configuration = classes[model_type]
     torch.set_num_threads(2)
@@ -95,13 +117,19 @@ def run(task, width, seed, end, model_type="projected"):
     torch.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
     images, actions, windows, n = dataset(task)
-    clip = images[:n].permute(0, 3, 1, 2)
-    config = configuration(clip, actions[:n], width)
+    offset, length = (
+        calibration_span(task, calibration_episode) if calibration_episode else (0, n)
+    )
+    selection = slice(offset, offset + length)
+    clip = images[selection].permute(0, 3, 1, 2)
+    config = configuration(clip, actions[selection], width)
     model = world_class(**config).cuda()
     with torch.no_grad():
-        model.fit_units(clip, actions[:n])
+        model.fit_units(clip, actions[selection])
     opt = torch.optim.AdamW(model.parameters(), lr=3e-4, fused=True)
     out = STUDY / f"training-{model_type}" / task / f"w{width}-seed{seed}"
+    if calibration_episode:
+        out = out / f"clip-{calibration_episode}"
     assert not any(p.is_symlink() for p in (out, *out.parents))
     out.mkdir(exist_ok=True, parents=True)
     meta = dict(
@@ -115,6 +143,9 @@ def run(task, width, seed, end, model_type="projected"):
         source=__file__,
         parameter_count=sum(p.numel() for p in model.parameters()),
     )
+    if calibration_episode or model_type == "intrinsic-material":
+        meta["calibration_episode"] = calibration_episode
+    target = "intrinsic.World" if world_class is IntrinsicWorld else "projected.World"
     card = out / "config.json"
     if card.exists() and json.loads(card.read_text()) != meta:
         raise ValueError(f"Existing run has different training provenance: {out}")
@@ -158,9 +189,7 @@ def run(task, width, seed, end, model_type="projected"):
             dest = out / f"step-{step:06}"
             dest.mkdir(exist_ok=True)
             atomic_save(model.state_dict(), dest / "weights.pt")
-            json_write(
-                dest / "config.json", dict(_target_=f"{model_type}.World", **config)
-            )
+            json_write(dest / "config.json", dict(_target_=target, **config))
             atomic_save(
                 dict(
                     step=step,
@@ -183,6 +212,9 @@ if __name__ == "__main__":
     p.add_argument("seed", type=int)
     p.add_argument("end", type=int)
     p.add_argument(
-        "--model-type", choices=("projected", "intrinsic"), default="projected"
+        "--model-type",
+        choices=("projected", "intrinsic", "intrinsic-material"),
+        default="projected",
     )
+    p.add_argument("--calibration-episode", type=int, default=0)
     run(**vars(p.parse_args()))

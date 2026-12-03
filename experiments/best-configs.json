@@ -638,8 +638,8 @@
       ],
       "trials_per_seed": 150,
       "tworoom_25000_successes_and_trials": [
-        149,
-        150
+        447,
+        450
       ],
       "pusht_unseen_shape_Z_5000": {
         "successes_per_seed": [
@@ -651,7 +651,119 @@
       },
       "evaluation": "Same published CEM budget and joint success rule on locally registered PushT cases. TwoRoom separately trained. Independent trajectory count is smaller than the number of windows.",
       "source": "runs/geometry_paper_compare/{training-intrinsic,intrinsic-eval,intrinsic-transfer,intrinsic-recorded,meta-followup}",
-      "boundary": "Color support from one clip and local image-plane deformation assume visible distinguishable regions. 0/18 additional hard MetaWorld starts at 25k. No general monotonic size/time scaling claim."
+      "boundary": "Color support from one clip and local image-plane deformation assume visible distinguishable regions. 0/18 additional hard MetaWorld starts at 25k. No general monotonic size/time scaling claim.",
+      "pusht_size_study": {
+        "64": {
+          "5000": [
+            126,
+            123,
+            127
+          ],
+          "25000": [
+            139,
+            135,
+            139
+          ],
+          "50000": [
+            142,
+            137,
+            134
+          ]
+        },
+        "128": {
+          "5000": [
+            132,
+            132,
+            136
+          ],
+          "25000": [
+            143,
+            137,
+            143
+          ],
+          "50000": [
+            142,
+            141,
+            137
+          ]
+        },
+        "256": {
+          "5000": [
+            139,
+            136,
+            140
+          ],
+          "25000": [
+            137,
+            139,
+            140
+          ],
+          "50000": [
+            145,
+            143,
+            142
+          ]
+        }
+      }
+    },
+    "pusht_region_registered_material": {
+      "recipe": "fit_projected.py pusht 128 SEED STEPS --model-type intrinsic-material --calibration-episode EPISODE",
+      "training": "One factual calibration log. Coherent displacement of visible appearance, shared affine pairwise prediction. Same from-scratch training and CEM as pusht_region_intrinsic_affine.",
+      "pusht_5000_development_seed1": {
+        "episode": [
+          0,
+          4671,
+          14013
+        ],
+        "centroid": [
+          132,
+          74,
+          102
+        ],
+        "registered": [
+          136,
+          138,
+          135
+        ]
+      },
+      "paired_confirmation_seed2": {
+        "columns": [
+          "calibration_episode",
+          "pusht_centroid",
+          "pusht_registered",
+          "Z_centroid",
+          "Z_registered"
+        ],
+        "rows": [
+          [
+            1465,
+            89,
+            44,
+            66,
+            30
+          ],
+          [
+            4114,
+            55,
+            76,
+            36,
+            54
+          ],
+          [
+            5729,
+            66,
+            129,
+            38,
+            80
+          ]
+        ],
+        "trials_per_clip": {
+          "pusht": 150,
+          "Z": 127
+        }
+      },
+      "boundary": "Repeated physical starts; confirmation varies calibration clips and fixes SGD seed 2. Color-support matching and visible motion are assumptions. No hard MetaWorld success.",
+      "source": "runs/geometry_paper_compare/{clip-q1-eval,clip-q3-eval,material-q0-eval,material-q1-eval,material-q3-eval,clip-transfer,material-confirmation}"
     }
   }
 }
