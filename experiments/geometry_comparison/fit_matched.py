@@ -135,6 +135,28 @@ def stats(task, actions):
     return np.float32(card["action_mean"]), np.float32(card["action_std"])
 
 
+def export_world(folder, model, target, config):
+    config_out = dict(_target_=target, **config)
+    weights = model.state_dict()
+    if hasattr(model, "training_chart"):
+        # Export the same geometry used in the loss. The ordinary Euclidean planner consumes it directly.
+        w = model.training_chart.detach().cpu()
+        config_out = dict(
+            _target_="coordinates.CalibratedWorld",
+            inner=config_out,
+            transform=w.tolist(),
+            spread=hasattr(model.head, "expectation"),
+        )
+        weights = {"world." + k: v for k, v in weights.items()}
+        weights.update(
+            project=w,
+            unproject=torch.linalg.inv(w.double()).float(),
+            spread_scale=w.square().sum().div(len(w)).sqrt(),
+        )
+    atomic_save(weights, folder / "weights.pt")
+    json_write(folder / "config.json", config_out)
+
+
 def train(task, kind, seed, end, phase="all", member=0, cooldown_parent=None):
     if member and (kind != "m" or phase != "all"):
         raise ValueError("Extra coordinates use the medium model on all sample phases")
@@ -247,6 +269,22 @@ def train(task, kind, seed, end, phase="all", member=0, cooldown_parent=None):
             model.training_chart = transition_whitening(
                 initial[1:] - initial[:-1]
             ).float()
+    if end == 0:
+        if kind not in REGIONS or cooldown_parent:
+            raise ValueError(
+                "The initialization control requires a fresh region-motion model"
+            )
+        folder = (
+            STUDY / "initial-models-dec3" / task / f"{kind}-seed{seed}" / "step-000000"
+        )
+        assert all(not q.is_symlink() for q in (folder, *folder.parents))
+        if not (folder / "ready.json").is_file():
+            folder.mkdir(exist_ok=True, parents=True)
+            export_world(folder, model, target, config)
+            json_write(
+                folder / "ready.json", dict(step=0, kind=kind, task=task, seed=seed)
+            )
+        return
     if kind in REGIONS:
         opts = [torch.optim.AdamW(model.parameters(), lr=3e-4, fused=True)]
         sched = None
@@ -494,25 +532,7 @@ def train(task, kind, seed, end, phase="all", member=0, cooldown_parent=None):
         if step in MILESTONES or step == end:
             folder = out / f"step-{step:06d}"
             folder.mkdir(exist_ok=True)
-            config_out = dict(_target_=target, **config)
-            weights = model.state_dict()
-            if kind in NORMALIZED:
-                # Export the same geometry used in the loss. The ordinary Euclidean planner consumes it directly.
-                w = model.training_chart.detach().cpu()
-                config_out = dict(
-                    _target_="coordinates.CalibratedWorld",
-                    inner=config_out,
-                    transform=w.tolist(),
-                    spread=bool(probabilistic),
-                )
-                weights = {"world." + k: v for k, v in weights.items()}
-                weights.update(
-                    project=w,
-                    unproject=torch.linalg.inv(w.double()).float(),
-                    spread_scale=w.square().sum().div(len(w)).sqrt(),
-                )
-            atomic_save(weights, folder / "weights.pt")
-            json_write(folder / "config.json", config_out)
+            export_world(folder, model, target, config)
             atomic_save(
                 dict(
                     identity=identity,
