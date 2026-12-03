@@ -4,6 +4,8 @@ import torch
 from torch import nn
 import torch.nn.functional as F
 
+from region_dynamics import SurfaceWorld, EnergyWorld
+from substep_world import SubstepWorld
 from spatial_world import ContextWave
 from slow_svreg import WorldModel
 
@@ -174,6 +176,9 @@ class JointWorld(nn.Module):
 
 
 MODEL_TYPES = {
+    "substep.SubstepWorld": SubstepWorld,
+    "probe.SurfaceWorld": SurfaceWorld,
+    "energy.EnergyWorld": EnergyWorld,
     "moving_frame.MovingFrameWorld": MovingFrameWorld,
     "context_wave.ContextWave": ContextWave,
     "world_model.WorldModel": WorldModel,

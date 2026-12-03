@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+from functools import cache
 import importlib.util
 import json
 import sys
@@ -32,14 +33,28 @@ def push_type():
     return sys.modules["dino_pusht_wrapper_isolated"].PushTWrapper
 
 
+@cache
+def recorded_push_validation():
+    return tuple(
+        np.load(PUSH_DIR / filename, mmap_mode="r")
+        for filename in ("offsets.npy", "state.npy", "velocity.npy", "rgb224.npy")
+    )
+
+
 class PushCase:
-    def __init__(self, pair):
+    def __init__(self, pair, goal_source="replay"):
         self.env = push_type()(with_velocity=True, with_target=True)
         self.goal_state = np.asarray(pair["goal_state"])
         self.start_obs, self.state = self.env.prepare(
             pair["reset_seed"], np.asarray(pair["start_state"])
         )
-        self.goal_obs = np.load(STUDY / "panels" / pair["goal_rgb"])
+        if goal_source == "recorded":
+            offsets, states, velocities, images = recorded_push_validation()
+            index = offsets[pair["episode"]] + pair["start_step"] + 25
+            self.goal_state = np.concatenate((states[index], velocities[index]))
+            self.goal_obs = images[index]
+        else:
+            self.goal_obs = np.load(STUDY / "panels" / pair["goal_rgb"])
 
     def start(self):
         return self.start_obs["visual"]
@@ -92,8 +107,8 @@ class RoomCase:
         self.env.close()
 
 
-def register(fresh=False, sealed=False):
-    fresh = fresh or sealed
+def register(fresh=False, sealed=False, confirmation=None):
+    fresh = fresh or sealed or confirmation is not None
     import random
     from prepare_push import write_json
 
@@ -101,7 +116,19 @@ def register(fresh=False, sealed=False):
     out = STUDY / "panels"
     out.mkdir(exist_ok=True)
     assert all(not p.is_symlink() for p in (out, *out.parents))
-    seeds = (208, 209, 210) if sealed else ((105, 106, 107) if fresh else (42, 43, 44))
+    panels = [
+        (42, 43, 44),
+        (105, 106, 107),
+        (208, 209, 210),
+        (301, 302, 303),
+        (401, 402, 403),
+    ]
+    index = (
+        panels.index(tuple(range(confirmation, confirmation + 3)))
+        if confirmation is not None
+        else (2 if sealed else int(fresh))
+    )
+    seeds = panels[index]
     if all((out / f"pusht-{s}.json").exists() for s in seeds):
         return
     length = np.load(PUSH_DIR / "lengths.npy")
@@ -112,7 +139,7 @@ def register(fresh=False, sealed=False):
     actions = np.load(PUSH_DIR / "action.npy") / 100.0
     blocked = set()
     if fresh:
-        prior = (42, 43, 44, 105, 106, 107) if sealed else (42, 43, 44)
+        prior = [seed for group in panels[:index] for seed in group]
         blocked = {
             (p["episode"], p["start_step"])
             for s in prior
@@ -157,6 +184,8 @@ def register(fresh=False, sealed=False):
 
     if fresh:
         marker = "sealed-push-ready.json" if sealed else "fresh-push-ready.json"
+        if confirmation is not None:
+            marker = f"pusht-confirmation-{confirmation}-ready.json"
         write_json(
             out / marker,
             dict(
@@ -173,10 +202,68 @@ def register(fresh=False, sealed=False):
         )
 
 
+def register_all_recorded():
+    """Enumerate every legal 25-step start in the official validation trajectories."""
+    from prepare_push import write_json
+    import random
+
+    folder = STUDY / "panels"
+    assert all(not p.is_symlink() for p in (folder, *folder.parents))
+    folder.mkdir(exist_ok=True, parents=True)
+    lengths = np.load(PUSH_DIR / "lengths.npy")
+    offsets, states, velocities, _ = recorded_push_validation()
+    windows = [
+        (episode, t) for episode, n in enumerate(lengths) for t in range(int(n) - 25)
+    ]
+    random.Random(20261203).shuffle(windows)
+    info = {}
+    for offset in range(0, len(windows), 50):
+        seed = 10000 + offset // 50
+        panel = []
+        for case, (ep, t) in enumerate(windows[offset : offset + 50]):
+            row = int(offsets[ep]) + t
+            start = np.concatenate((states[row], velocities[row]))
+            goal = np.concatenate((states[row + 25], velocities[row + 25]))
+            panel.append(
+                dict(
+                    case=case,
+                    episode=ep,
+                    start_step=t,
+                    reset_seed=seed * 1000 + case,
+                    start_state=start.tolist(),
+                    goal_state=goal.tolist(),
+                )
+            )
+        file = folder / f"pusht-{seed}.json"
+        if file.exists():
+            if json.loads(file.read_text()) != panel:
+                raise ValueError(
+                    f"An incompatible case registry already exists at {file}"
+                )
+        else:
+            write_json(file, panel)
+        info[seed] = len(panel)
+    write_json(
+        folder / "pusht-all-recorded.json",
+        dict(
+            total=len(windows),
+            episodes=len(lengths),
+            panels=info,
+            goal_source="recorded",
+            goal_offset=25,
+        ),
+    )
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     panel = p.add_mutually_exclusive_group()
     panel.add_argument("--fresh", action="store_true")
     panel.add_argument("--sealed", action="store_true")
+    panel.add_argument("--confirmation", type=int, choices=(301, 401))
+    panel.add_argument("--all-recorded", action="store_true")
     a = p.parse_args()
-    register(a.fresh, a.sealed)
+    if a.all_recorded:
+        register_all_recorded()
+    else:
+        register(a.fresh, a.sealed, a.confirmation)

@@ -13,8 +13,30 @@ from variants import FAMILY_TARGETS, MODEL_TYPES, SIZES, FIELD_WIDTHS
 from consequence import objective
 
 
+from region_dynamics import calibration, initial_response
+
+# width, exposure canonicalization, surface-grid resolution, probabilistic head
+REGIONS = {
+    "stable-16": (16, True, 17, False),
+    "stable-32": (32, True, 17, False),
+    "stable-640": (640, True, 17, False),
+    "stable-small": (64, True, 17, False),
+    "stable-medium": (128, True, 17, False),
+    "stable-wide": (320, True, 17, False),
+    "flow-color": (128, True, 0, False),
+    "probe-color": (128, True, 17, False),
+    "probe-wide-color": (320, True, 17, False),
+    "probe-large-color": (640, True, 17, False),
+    "energy-color": (128, True, 0, True),
+    "energy-surface-small-color": (64, True, 17, True),
+    "energy-surface-color": (128, True, 17, True),
+    "energy-surface-wide-color": (320, True, 17, True),
+    "energy-surface-large-color": (640, True, 17, True),
+}
+
 FIELD_COUNTS = {"cells8": 8, "cells64": 64}
 METHODS = [
+    *REGIONS,
     *FIELD_COUNTS,
     "slow",
     *SIZES,
@@ -83,7 +105,7 @@ def train(task, kind, seed, end, phase="all", member=0):
     ghosts = torch.Generator(device=gpu).manual_seed(496193 + seed)
     slow = kind == "slow"
     family, _, size = kind.rpartition("-")
-    if kind in FIELD_COUNTS:
+    if kind in FIELD_COUNTS or kind in REGIONS:
         family, size = "mass", "m"
     if slow:
         target = "world_model.WorldModel"
@@ -99,9 +121,33 @@ def train(task, kind, seed, end, phase="all", member=0):
         if kind in FIELD_COUNTS:
             config["fields"] = FIELD_COUNTS[kind]
     variable_prefix = family in {"prefix", "mass", "ordered", "moving"}
+    if kind in REGIONS:
+        if phase != "zero":
+            raise ValueError("The region-motion recipes use --phase zero")
+        width, canonical, resolution, probabilistic = REGIONS[kind]
+        episode = slice(int(offsets[0]), int(offsets[0] + lengths[0]))
+        clip = np.load(data / "rgb64.npy", mmap_mode="r")[episode][::5].copy()
+        clip = torch.from_numpy(clip).permute(0, 3, 1, 2)
+        config = calibration(clip, canonical)
+        config.update(
+            width=width,
+            context=32,
+            canonical=canonical,
+            action_mean=mean.tolist(),
+            action_std=std.tolist(),
+        )
+        raw_actions = np.load(data / "action.npy", mmap_mode="r")[episode].copy()
+        config["response"] = initial_response(clip, raw_actions, config)
+        config["resolution"] = resolution
+        target = "energy.EnergyWorld" if probabilistic else "probe.SurfaceWorld"
+        if kind.startswith("stable-"):
+            target = "substep.SubstepWorld"
     model = MODEL_TYPES[target](**config).cuda()
     model.encoder.to(memory_format=torch.channels_last)
-    if slow:
+    if kind in REGIONS:
+        opts = [torch.optim.AdamW(model.parameters(), lr=3e-4, fused=True)]
+        sched = None
+    elif slow:
         opts = [
             torch.optim.Adam(model.encoder.parameters(), lr=0.0001, fused=True),
             torch.optim.AdamW(
@@ -130,11 +176,25 @@ def train(task, kind, seed, end, phase="all", member=0):
     pixels = np.load(data / ("rgb224.npy" if slow else "rgb64.npy"), mmap_mode="r")
     if not slow:
         # Transfer sequential slices to avoid an extra full-dataset CPU allocation.
-        storage = torch.empty(pixels.shape, device=gpu, dtype=torch.uint8)
-        for j in range(0, len(pixels), 4096):
-            storage[j : j + 4096].copy_(
-                torch.from_numpy(np.asarray(pixels[j : j + 4096]))
+        kept = (
+            np.concatenate(
+                [
+                    o + np.arange(0, n, 5, dtype=np.int64)
+                    for o, n in zip(offsets, lengths)
+                ]
             )
+            if phase == "zero"
+            else None
+        )
+        num = len(kept) if kept is not None else len(pixels)
+        lookup = None
+        if kept is not None:
+            lookup = np.full(len(pixels), -1, dtype=np.int64)
+            lookup[kept] = np.arange(num)
+        storage = torch.empty((num, *pixels.shape[1:]), device=gpu, dtype=torch.uint8)
+        for j in range(0, num, 4096):
+            segment = slice(j, j + 4096) if kept is None else kept[j : j + 4096]
+            storage[j : j + 4096].copy_(torch.from_numpy(np.asarray(pixels[segment])))
         pixels = storage
     directory = "training" if phase == "all" else "training-phase0"
     prefix = f"{kind}-view{member}" if member else kind
@@ -193,6 +253,9 @@ def train(task, kind, seed, end, phase="all", member=0):
         if slow:
             x = torch.from_numpy(pixels[rows]).cuda()
         else:
+            if lookup is not None:
+                rows = lookup[rows]
+                assert rows.min() >= 0
             x = pixels[torch.from_numpy(rows).cuda()].permute(0, 1, 4, 2, 3)
         for opt in opts:
             opt.zero_grad(set_to_none=True)
@@ -207,9 +270,20 @@ def train(task, kind, seed, end, phase="all", member=0):
                     x = torch.cat(
                         (x[:, :1].expand(-1, 3 - prefix, -1, -1, -1), x), dim=1
                     )
-            loss = objective(
-                model, x, controls[:, prefix - 1 :], "ghost", views, ghosts
-            )
+            applied = controls[:, prefix - 1 :]
+            if kind in REGIONS:
+                if probabilistic:
+                    loss = model.energy_loss(x, applied)
+                else:
+                    batch, frames = x.shape[:2]
+                    z = model.tokens(x.flatten(0, 1)).unflatten(0, (batch, frames))
+                    with torch.autocast("cuda", dtype=torch.bfloat16):
+                        predicted = model.simulate(z[:, :3], applied)
+                    pose_dim = 4 * model.fields
+                    error = predicted[..., :pose_dim] - z[:, 3:, :pose_dim].detach()
+                    loss = error.square().mean(-1).add(1e-10).sqrt().mean()
+            else:
+                loss = objective(model, x, applied, "ghost", views, ghosts)
         loss.backward()
         if not slow:
             torch.nn.utils.clip_grad_norm_(
@@ -217,9 +291,11 @@ def train(task, kind, seed, end, phase="all", member=0):
                 1,
                 error_if_nonfinite=True,
             )
-            torch.nn.utils.clip_grad_norm_(
-                model.observer.parameters(), 1, error_if_nonfinite=True
-            )
+            observer_parameters = list(model.observer.parameters())
+            if observer_parameters:
+                torch.nn.utils.clip_grad_norm_(
+                    observer_parameters, 1, error_if_nonfinite=True
+                )
         for opt in opts:
             opt.step()
         if sched:

@@ -206,6 +206,53 @@
         4051773,
         6243616
       ]
+    },
+    "pusht_region_motion_energy": {
+      "scope": "PushT and TwoRoom, trained independently with factual RGB/action windows.",
+      "train": "experiments/geometry_comparison/fit_matched.py TASK energy-surface-color SEED --phase zero --until 50000",
+      "parameters": 168835,
+      "protocol": "32 four-frame windows per step, stride 5; CEM 200/30/30, horizon 5, apply 5 of 100 environment steps.",
+      "train_seeds": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "trials_per_seed": 150,
+      "pusht_development_successes": [
+        134,
+        140,
+        138,
+        134,
+        138,
+        140
+      ],
+      "pusht_confirmation_successes": [
+        135,
+        135,
+        138,
+        132,
+        139,
+        135
+      ],
+      "pusht_confirmation_recorded_goal_successes": [
+        136,
+        136,
+        137,
+        131,
+        136,
+        136
+      ],
+      "tworoom_successes_first_three_seeds": [
+        149,
+        149,
+        149
+      ],
+      "limits": "Calibrated from one training episode. Supports identifiable planar motion. Weak under occlusion and palette changes. Wider predictors did not improve monotonically. Same 21 PushT validation trajectories underlie window panels.",
+      "report": "docs/pusht-action-conditioned-planning.md",
+      "artifact_root": "runs/geometry_paper_compare/training-phase0"
     }
   }
 }

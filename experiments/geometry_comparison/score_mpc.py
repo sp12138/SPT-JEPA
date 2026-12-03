@@ -45,6 +45,10 @@ def encode(model, slow, images, nuisance, readout):
             cv2.resize(im, (64, 64), interpolation=cv2.INTER_AREA) for im in images
         ]
     x = torch.from_numpy(np.stack(images)).cuda().permute(0, 3, 1, 2).float() / 255
+    if nuisance == "channel-cycle":
+        x = x[:, [1, 2, 0]]
+    if nuisance == "occlude":
+        x[:, :, 23:33, 26:36] = 0.5
     if nuisance == "exposure":
         x = x.pow(1.5)
     with torch.autocast("cuda", dtype=torch.bfloat16):
@@ -113,8 +117,21 @@ class Costs:
 
 
 def evaluate(
-    task, checkpoint, seed, first, count, out, nuisance, readout="observer", members=1
+    task,
+    checkpoint,
+    seed,
+    first,
+    count,
+    out,
+    nuisance,
+    readout="observer",
+    members=1,
+    goal_source="replay",
 ):
+    if task == "pusht" and 10000 <= seed < 10100 and goal_source != "recorded":
+        raise ValueError("The full-window registry uses recorded RGB targets")
+    if goal_source == "recorded" and task != "pusht":
+        raise ValueError("Recorded RGB goals are available on PushT")
     cases = json.loads((STUDY / "panels" / f"{task}-{seed}.json").read_text())[
         first : first + count
     ]
@@ -156,7 +173,10 @@ def evaluate(
     else:
         gain = np.ones(2, np.float32)
         bias = np.zeros(2, np.float32)
-    gt = lambda a: torch.as_tensor(a, device="cuda", dtype=torch.float32).repeat(5)
+
+    def gt(a):
+        return torch.as_tensor(a, device="cuda", dtype=torch.float32).repeat(5)
+
     gain, bias = gt(gain), gt(bias)
     if task == "pusht":
         lo, hi = -4.0, 4.0
@@ -166,7 +186,9 @@ def evaluate(
     start = time.monotonic()
     for offset in range(0, count, 10):
         group = cases[offset : offset + 10]
-        worlds = [(PushCase if task == "pusht" else RoomCase)(p) for p in group]
+        worlds = [
+            PushCase(p, goal_source) if task == "pusht" else RoomCase(p) for p in group
+        ]
         try:
             h = (
                 encode(model, slow, [w.start() for w in worlds], nuisance, readout)[
@@ -230,13 +252,17 @@ def evaluate(
                 )
                 prev = torch.cat([prev[:, 1:], chosen[:, None]], 1)
                 mu = torch.cat([mu[:, 1:], torch.zeros_like(mu[:, :1])], 1)
-            for pair, at in zip(group, hit_step):
+            for pair, world, at in zip(group, worlds, hit_step):
                 outputs.append(
                     dict(
                         case=pair["case"],
                         episode=pair["episode"],
                         start_step=pair["start_step"],
-                        initially_solved=pair["initially_solved"],
+                        initially_solved=(
+                            world.is_success(world.state)
+                            if goal_source == "recorded"
+                            else pair["initially_solved"]
+                        ),
                         hit_step=int(at),
                         success=bool(at),
                     )
@@ -256,6 +282,7 @@ def evaluate(
             successes=sum(row["success"] for row in outputs),
             count=count,
             view=nuisance,
+            goal_source=goal_source,
             readout=readout,
             members=members,
             seconds=time.monotonic() - start,
@@ -273,10 +300,13 @@ if __name__ == "__main__":
     p.add_argument("--first", default=0, type=int)
     p.add_argument("--count", default=50, type=int)
     p.add_argument(
-        "--view", choices=["native", "exposure", "translate"], default="native"
+        "--view",
+        choices=["native", "exposure", "translate", "channel-cycle", "occlude"],
+        default="native",
     )
     p.add_argument("--readout", choices=["observer", "reference"], default="observer")
     p.add_argument("--members", choices=(1, 2, 4), type=int, default=1)
+    p.add_argument("--goal-source", choices=("recorded", "replay"), default="replay")
     a = p.parse_args()
     with torch.inference_mode():
         evaluate(
@@ -289,4 +319,5 @@ if __name__ == "__main__":
             a.view,
             a.readout,
             a.members,
+            a.goal_source,
         )
