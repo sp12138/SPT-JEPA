@@ -122,6 +122,7 @@ def register(fresh=False, sealed=False, confirmation=None):
         (208, 209, 210),
         (301, 302, 303),
         (401, 402, 403),
+        (501, 502, 503),
     ]
     index = (
         panels.index(tuple(range(confirmation, confirmation + 3)))
@@ -260,7 +261,7 @@ if __name__ == "__main__":
     panel = p.add_mutually_exclusive_group()
     panel.add_argument("--fresh", action="store_true")
     panel.add_argument("--sealed", action="store_true")
-    panel.add_argument("--confirmation", type=int, choices=(301, 401))
+    panel.add_argument("--confirmation", type=int, choices=(301, 401, 501))
     panel.add_argument("--all-recorded", action="store_true")
     a = p.parse_args()
     if a.all_recorded:

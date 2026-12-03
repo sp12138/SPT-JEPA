@@ -3,6 +3,7 @@
 import torch
 from torch import nn
 from torch.nn import functional as F
+from color_support import register_support
 from region_dynamics import SurfaceWorld, local_vec, global_vec
 
 
@@ -158,3 +159,9 @@ class SubstepWorld(SurfaceWorld):
             extents[anchor],
             resolution,
         )
+
+
+class SupportedSubstepWorld(SubstepWorld):
+    def __init__(self, color_direction, color_precision, color_cutoff, **config):
+        super().__init__(**config)
+        register_support(self.encoder, color_direction, color_precision, color_cutoff)

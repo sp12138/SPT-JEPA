@@ -252,7 +252,36 @@
       ],
       "limits": "Calibrated from one training episode. Supports identifiable planar motion. Weak under occlusion and palette changes. Wider predictors did not improve monotonically. Same 21 PushT validation trajectories underlie window panels.",
       "report": "docs/pusht-action-conditioned-planning.md",
-      "artifact_root": "runs/geometry_paper_compare/training-phase0"
+      "artifact_root": "runs/geometry_paper_compare/training-phase0",
+      "all_recorded_goals_per_seed": 1989,
+      "all_recorded_successes": [
+        1776,
+        1797,
+        1800,
+        1786,
+        1810,
+        1807
+      ],
+      "postfit_color_support": {
+        "parent": "same six 50k trained models",
+        "additional_optimizer_steps": 0,
+        "calibration": "same 22 training observations",
+        "all_recorded_successes": [
+          1784,
+          1801,
+          1808,
+          1773,
+          1810,
+          1803
+        ],
+        "central_occlusion_confirm501_first_three": [
+          119,
+          117,
+          121
+        ],
+        "raw_goal_provenance": "recorded video in all-window sweep; replay goal in occlusion evaluation",
+        "source": "experiments/geometry_comparison/calibrate_observation.py"
+      }
     }
   }
 }

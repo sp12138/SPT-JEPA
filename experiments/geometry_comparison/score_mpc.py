@@ -47,8 +47,14 @@ def encode(model, slow, images, nuisance, readout):
     x = torch.from_numpy(np.stack(images)).cuda().permute(0, 3, 1, 2).float() / 255
     if nuisance == "channel-cycle":
         x = x[:, [1, 2, 0]]
-    if nuisance == "occlude":
-        x[:, :, 23:33, 26:36] = 0.5
+    if nuisance == "combined":
+        x = x[:, [2, 0, 1]].pow(1.5)
+    if nuisance in ("occlude", "offset-occlusion", "combined"):
+        location = (
+            (36, 46, 36, 46) if nuisance == "offset-occlusion" else (23, 33, 26, 36)
+        )
+        y0, y1, x0, x1 = [round(coord * x.shape[-1] / 64) for coord in location]
+        x[:, :, y0:y1, x0:x1] = 0.5
     if nuisance == "exposure":
         x = x.pow(1.5)
     with torch.autocast("cuda", dtype=torch.bfloat16):
@@ -301,7 +307,15 @@ if __name__ == "__main__":
     p.add_argument("--count", default=50, type=int)
     p.add_argument(
         "--view",
-        choices=["native", "exposure", "translate", "channel-cycle", "occlude"],
+        choices=[
+            "native",
+            "exposure",
+            "translate",
+            "channel-cycle",
+            "occlude",
+            "offset-occlusion",
+            "combined",
+        ],
         default="native",
     )
     p.add_argument("--readout", choices=["observer", "reference"], default="observer")

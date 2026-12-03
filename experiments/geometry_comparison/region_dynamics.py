@@ -11,6 +11,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 from spatial_world import GeneralWorld
+from color_support import align_palette, in_support, register_support
 
 
 def appearance(image, canonical):
@@ -161,6 +162,9 @@ class ImageEncoder(nn.Module):
 
     def forward(self, rgb):
         x = appearance(rgb, self.canonical)
+        supported = hasattr(self, "color_direction")
+        if supported:
+            x = align_palette(x, self.colors, self.radii)
         with torch.autocast(x.device.type, dtype=torch.bfloat16, enabled=x.is_cuda):
             h = self.visual(x * 2 - 1)
             change = (
@@ -178,6 +182,11 @@ class ImageEncoder(nn.Module):
                 .clamp_min(0)
                 .flatten(2)
             )
+            if supported:
+                accepted = in_support(
+                    x, self.color_direction, self.color_precision, self.color_cutoff
+                )
+                w = w * accepted.flatten(2)
             pixels = w.sum(-1)
             prob = w / pixels[..., None].clamp_min(1e-6)
             center = prob @ self.xy
@@ -507,3 +516,9 @@ class EnergyWorld(SurfaceWorld):
                 )
             history = torch.cat((history[:, 1:], next_state[:, None]), 1)
         return torch.stack(loss).mean()
+
+
+class SupportedEnergyWorld(EnergyWorld):
+    def __init__(self, color_direction, color_precision, color_cutoff, **config):
+        super().__init__(**config)
+        register_support(self.encoder, color_direction, color_precision, color_cutoff)

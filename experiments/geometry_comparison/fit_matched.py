@@ -13,10 +13,15 @@ from variants import FAMILY_TARGETS, MODEL_TYPES, SIZES, FIELD_WIDTHS
 from consequence import objective
 
 
-from region_dynamics import calibration, initial_response
+from region_dynamics import calibration, initial_response, appearance
+from color_support import calibrate_support
 
 # width, exposure canonicalization, surface-grid resolution, probabilistic head
 REGIONS = {
+    "support-energy": (128, True, 17, True),
+    "support-energy-wide": (320, True, 17, True),
+    "support-substep": (64, True, 17, False),
+    "support-substep-wide": (128, True, 17, False),
     "stable-16": (16, True, 17, False),
     "stable-32": (32, True, 17, False),
     "stable-640": (640, True, 17, False),
@@ -71,7 +76,7 @@ def stats(task, actions):
     return np.float32(card["action_mean"]), np.float32(card["action_std"])
 
 
-def train(task, kind, seed, end, phase="all", member=0):
+def train(task, kind, seed, end, phase="all", member=0, cooldown_parent=None):
     if member and (kind != "m" or phase != "all"):
         raise ValueError("Extra coordinates use the medium model on all sample phases")
     data = STUDY / (task + "-data") / "train"
@@ -142,6 +147,9 @@ def train(task, kind, seed, end, phase="all", member=0):
         target = "energy.EnergyWorld" if probabilistic else "probe.SurfaceWorld"
         if kind.startswith("stable-"):
             target = "substep.SubstepWorld"
+        if kind.startswith("support-"):
+            config.update(calibrate_support(config, appearance(clip, canonical)))
+            target = "support.Energy" if probabilistic else "support.Sub"
     model = MODEL_TYPES[target](**config).cuda()
     model.encoder.to(memory_format=torch.channels_last)
     if kind in REGIONS:
@@ -198,6 +206,12 @@ def train(task, kind, seed, end, phase="all", member=0):
         pixels = storage
     directory = "training" if phase == "all" else "training-phase0"
     prefix = f"{kind}-view{member}" if member else kind
+    if cooldown_parent:
+        if kind not in REGIONS or phase != "zero" or end not in (50000, 100000, 150000):
+            raise ValueError(
+                "Cooldown expects a supported region recipe and an explicit final budget."
+            )
+        prefix = f"cool{end // 1000}-{prefix}"
     out = STUDY / directory / task / f"{prefix}-seed{seed}"
     assert all(not q.is_symlink() for q in (out, *out.parents))
     out.mkdir(exist_ok=True, parents=True)
@@ -221,12 +235,46 @@ def train(task, kind, seed, end, phase="all", member=0):
     )
     if member:
         identity.update(member=member, model_seed=model_seed)
+    if cooldown_parent:
+        parent = Path(cooldown_parent).resolve(strict=True)
+        if not parent.is_relative_to(STUDY.resolve()):
+            raise ValueError(
+                "The parent optimizer checkpoint must be in the study directory"
+            )
+        identity["cooldown"] = {
+            "steps": end // 10,
+            "end": end,
+            "parent": str(parent.relative_to(STUDY.resolve())),
+        }
     json_write(out / "config.json", identity)
     checkpoint = out / "resume.pt"
     first = 0
-    if checkpoint.exists():
-        st = torch.load(checkpoint, map_location="cpu", weights_only=False)
-        assert st["identity"] == identity
+    if checkpoint.exists() or cooldown_parent:
+        continuing = checkpoint.exists()
+        st = torch.load(
+            checkpoint if continuing else parent, map_location="cpu", weights_only=False
+        )
+        if continuing:
+            assert st["identity"] == identity
+        else:
+            original = {k: v for k, v in st["identity"].items() if k != "source"}
+            expected = {
+                k: v for k, v in identity.items() if k not in ("source", "cooldown")
+            }
+            if original != expected or st["step"] > end - end // 10:
+                raise ValueError(
+                    f"Parent is incompatible with this recipe or cooldown boundary at {st['step']}"
+                )
+            json_write(
+                out / "ancestry.json",
+                dict(
+                    source=st["identity"]["source"],
+                    parent_step=st["step"],
+                    parent=identity["cooldown"]["parent"],
+                    total_updates=end,
+                    replay_from=st["step"] + 1,
+                ),
+            )
         model.load_state_dict(st["model"])
         for op, sv in zip(opts, st["optimizers"]):
             op.load_state_dict(sv)
@@ -297,6 +345,10 @@ def train(task, kind, seed, end, phase="all", member=0):
                     observer_parameters, 1, error_if_nonfinite=True
                 )
         for opt in opts:
+            if cooldown_parent:
+                fraction = min(1.0, (end - step) / (end // 10))
+                for group in opt.param_groups:
+                    group["lr"] = 3e-4 * fraction
             opt.step()
         if sched:
             sched.step()
@@ -352,5 +404,10 @@ if __name__ == "__main__":
     p.add_argument("--until", default=50000, type=int)
     p.add_argument("--phase", choices=["all", "zero"], default="all")
     p.add_argument("--member", choices=range(4), type=int, default=0)
+    p.add_argument(
+        "--cooldown-parent",
+        type=Path,
+        help="Full optimizer state for a separate final-10% linear cooldown branch",
+    )
     o = p.parse_args()
-    train(o.task, o.kind, o.seed, o.until, o.phase, o.member)
+    train(o.task, o.kind, o.seed, o.until, o.phase, o.member, o.cooldown_parent)

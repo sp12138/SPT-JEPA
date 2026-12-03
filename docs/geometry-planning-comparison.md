@@ -1,6 +1,6 @@
 # SPT-JEPA 在 PushT 与 TwoRoom 上的规划与规模实验
 
-后续单样本训练在 50k 步、六种子 PushT 主面板达到 91.6%，新目标为 90.4%。[动作路径与可见轮廓实验](pusht-action-conditioned-planning.md)
+后续单样本训练在 50k 步、六种子 PushT 主面板达到 91.6%，新目标为 90.4%，在 21 条验证轨迹的全部 1,989 个合法录像目标上为 90.3%。[动作路径与可见轮廓实验](pusht-action-conditioned-planning.md)
 
 主指标为真实模拟器的闭环成功率，模型从零训练。每个方法按任务独立训练，同一任务的各训练种子在相同的 150 次规划中评测。参考是 Ren 等人的 *The Content–Geometry Tradeoff in World Models*。该文在 PushT 报告了 SVReg **75.0 ± 8.6%** 和 Slow SVReg **87.3 ± 3.8%**，误差为六个独立训练种子间的标准差。论文的导航任务是 PointMaze U-maze 和 Medium。这里的 TwoRoom 是附加实验。[论文表 1](https://cdn.agenticlearning.ai/25c41dcbc4b7a11e/content-geometry-tradeoff-2026.pdf#page=8)
 
