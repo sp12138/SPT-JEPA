@@ -59,8 +59,44 @@ def registered_travel(weights, mass, clip_shape):
     return np.linalg.norm(shifts[:, None] - shifts[None, :], axis=-1).max()
 
 
-def discover(frame, clip, *, registered=False):
+def transport_fraction(weights, clip_shape):
+    """Fraction of observed regional change explained by translating surviving support."""
+    maps = weights.reshape(clip_shape)
+    height, width = maps.shape[-2:]
+    padded = (2 * height, 2 * width)
+    spectra = np.fft.rfft2(maps, s=padded, axes=(-2, -1))
+    correlation = np.fft.irfft2(
+        spectra[1:] * spectra[:-1].conj(), s=padded, axes=(-2, -1)
+    ).real
+    peak = correlation.reshape(len(correlation), -1).max(1)
+    stationary = correlation[:, 0, 0]
+    energy = (maps * maps).sum((-1, -2))
+    change = (energy[1:] + energy[:-1] - 2 * stationary).clip(0).sum()
+    return float((2 * (peak - stationary).clip(0).sum()) / max(1e-8, change))
+
+
+def transport_group(indices, fractions):
+    """Separate transport-dominated and visibility-dominated modes within this one clip."""
+    values = np.asarray(fractions)
+    if len(values) == 0 or values.max() <= 1e-8:
+        return []
+    if values.min() == values.max():
+        return list(indices)
+    ordered = np.sort(values)
+    cuts = np.flatnonzero(np.diff(ordered) > 0) + 1
+    error = [
+        np.square(ordered[:i] - ordered[:i].mean()).sum()
+        + np.square(ordered[i:] - ordered[i:].mean()).sum()
+        for i in cuts
+    ]
+    threshold = ordered[cuts[int(np.argmin(error))]]
+    return [idx for idx, fraction in zip(indices, values) if fraction >= threshold]
+
+
+def discover(frame, clip, *, registered=False, transport=False):
     """Identify observable color modes in one training trajectory. No physical labels."""
+    if registered and transport:
+        raise ValueError("Choose one motion criterion for the calibration clip")
     frame = np.asarray(frame, dtype=np.float32)
     q = np.rint(frame / 16).astype(int)
     ids = q[..., 0] * 289 + q[..., 1] * 17 + q[..., 2]
@@ -80,11 +116,16 @@ def discover(frame, clip, *, registered=False):
     yy, xx = np.indices(clip.shape[1:3])
     xy = np.stack((xx, yy), -1).reshape(-1, 2)
     moving = []
+    indices, fractions = [], []
     for i, (c, radius) in enumerate(zip(colors, radii)):
         d = np.square(clip.astype(np.float32) - c).sum(-1)
         weights = np.maximum(0, 1 - d / radius**2).reshape(len(clip), -1)
         mass = weights.sum(1)
         if np.min(mass) <= 0:
+            continue
+        if transport:
+            indices.append(i)
+            fractions.append(transport_fraction(weights, clip.shape[:3]))
             continue
         if registered:
             travel = registered_travel(weights, mass, clip.shape[:3])
@@ -93,6 +134,8 @@ def discover(frame, clip, *, registered=False):
             travel = np.linalg.norm(centers[:, None] - centers[None, :], axis=-1).max()
         if travel > np.sqrt(mass.mean() / np.pi):
             moving.append(i)
+    if transport:
+        moving = transport_group(indices, fractions)
     if not moving:
         raise ValueError("No persistent moving region in the calibration clip")
     return colors[moving].tolist(), radii[moving].tolist()

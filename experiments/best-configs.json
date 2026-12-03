@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-03",
+  "updated": "2026-12-04",
   "scope": "Best-established settings within named protocols.",
   "entries": {
     "matched_pusht_tworoom_mass_weighted": {
@@ -704,7 +704,12 @@
             142
           ]
         }
-      }
+      },
+      "pusht_100000_seed123": [
+        140,
+        138,
+        140
+      ]
     },
     "pusht_region_registered_material": {
       "recipe": "fit_projected.py pusht 128 SEED STEPS --model-type intrinsic-material --calibration-episode EPISODE",
@@ -764,6 +769,74 @@
       },
       "boundary": "Repeated physical starts; confirmation varies calibration clips and fixes SGD seed 2. Color-support matching and visible motion are assumptions. No hard MetaWorld success.",
       "source": "runs/geometry_paper_compare/{clip-q1-eval,clip-q3-eval,material-q0-eval,material-q1-eval,material-q3-eval,clip-transfer,material-confirmation}"
+    },
+    "pusht_region_transport_fraction": {
+      "recipe": "fit_projected.py TASK 128 SEED 5000 --model-type intrinsic-transport --calibration-episode EPISODE",
+      "mechanism": "Keep regional appearances whose within-clip change is well explained by translation. Shared local affine consequence model, from scratch, no external teacher.",
+      "confirmation_columns": [
+        "calibration_episode",
+        "SGD_seed",
+        "native_centroid",
+        "native_transport",
+        "Z_centroid",
+        "Z_transport"
+      ],
+      "development": [
+        [
+          1465,
+          2,
+          89,
+          40,
+          66,
+          37
+        ],
+        [
+          4114,
+          2,
+          55,
+          131,
+          36,
+          69
+        ],
+        [
+          5729,
+          2,
+          66,
+          121,
+          38,
+          81
+        ]
+      ],
+      "new_calibration_clips": [
+        [
+          256,
+          3,
+          93,
+          134,
+          40,
+          83
+        ],
+        [
+          11556,
+          3,
+          98,
+          130,
+          63,
+          88
+        ],
+        [
+          16064,
+          3,
+          58,
+          123,
+          43,
+          85
+        ]
+      ],
+      "native_cases": 150,
+      "Z_cases": 127,
+      "boundary": "Development episode 1465 loses the manipulated region. New calibration clips share SGD seed and physical evaluation windows. One push-v3 success on a MetaWorld screen did not repeat on 18 hard evaluation starts.",
+      "source": "runs/geometry_paper_compare/{transport-calibration,meta-followup,transport-long}"
     }
   }
 }

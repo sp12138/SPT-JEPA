@@ -106,6 +106,10 @@ def run(task, width, seed, end, model_type="projected", calibration_episode=0):
     classes = {
         "projected": (ProjectedWorld, projected_configuration),
         "intrinsic": (IntrinsicWorld, intrinsic_configuration),
+        "intrinsic-transport": (
+            IntrinsicWorld,
+            partial(intrinsic_configuration, transport=True),
+        ),
         "intrinsic-material": (
             IntrinsicWorld,
             partial(intrinsic_configuration, registered=True),
@@ -143,7 +147,10 @@ def run(task, width, seed, end, model_type="projected", calibration_episode=0):
         source=__file__,
         parameter_count=sum(p.numel() for p in model.parameters()),
     )
-    if calibration_episode or model_type == "intrinsic-material":
+    if calibration_episode or model_type in (
+        "intrinsic-material",
+        "intrinsic-transport",
+    ):
         meta["calibration_episode"] = calibration_episode
     target = "intrinsic.World" if world_class is IntrinsicWorld else "projected.World"
     card = out / "config.json"
@@ -213,7 +220,7 @@ if __name__ == "__main__":
     p.add_argument("end", type=int)
     p.add_argument(
         "--model-type",
-        choices=("projected", "intrinsic", "intrinsic-material"),
+        choices=("projected", "intrinsic", "intrinsic-material", "intrinsic-transport"),
         default="projected",
     )
     p.add_argument("--calibration-episode", type=int, default=0)
