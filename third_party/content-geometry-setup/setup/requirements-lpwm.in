@@ -1,0 +1,35 @@
+# Minimal PushT/Wall train and plan closure from environment.yaml.
+# Python 3.10 retains Hydra 1.2 compatibility and the original full-module
+# torch.load behavior. The torch 2.3 PyPI wheel uses CUDA 12.1 and supports H200.
+torch==2.3.0
+torchvision==0.18.0
+numpy==1.24.4
+accelerate==0.26.1
+hydra-core==1.2.0
+hydra-submitit-launcher==1.2.0
+omegaconf==2.3.0
+submitit==1.5.1
+wandb==0.13.1
+protobuf==3.20.3
+# wandb 0.13.1 imports pkg_resources, removed by recent setuptools releases.
+setuptools==65.5.0
+einops==0.4.1
+tqdm==4.66.4
+psutil==5.9.8
+cloudpickle==2.1.0
+decord==0.6.0
+gym==0.23.1
+pygame==2.5.2
+pymunk==6.8.0
+shapely==2.0.3
+# Same OpenCV API/version, without GUI system libraries on compute nodes.
+opencv-python-headless==4.6.0.66
+scikit-image==0.19.3
+scipy==1.13.1
+matplotlib==3.5.3
+imageio==2.34.1
+imageio-ffmpeg==0.4.9
+pillow==10.3.0
+huggingface-hub==0.23.2
+safetensors==0.4.3
+pyyaml==6.0.1

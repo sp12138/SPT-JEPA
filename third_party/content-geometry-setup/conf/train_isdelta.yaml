@@ -1,0 +1,119 @@
+# IS-ΔWM: sparse UPDATES instead of sparse activations. The encoder code z stays dense; the
+# predictor outputs a step delta = S_theta(g(z_{<=t}, a_{<=t})) and z_{t+1} = z_t + delta, so each
+# step changes only some coordinates, in either direction. Loss:
+#   ||z_{t+1} - (z_t + delta)||^2 + reg_weight * SWD(delta, S_theta(Laplace))
+# Dense-residual control: link=identity target_p=2 (Gaussian step, same residual predictor).
+# ISReg on the code instead (not residual): train_rdmreg.yaml with link=soft_threshold target_p=1.
+defaults:
+  - _self_
+  - env: pusht
+  - encoder: vit_scratch
+  - action_encoder: lewm_embedder
+  - proprio_encoder: proprio   # instantiated but unused in the adaln path
+  - decoder: vqvae             # not built (has_decoder: False)
+  - predictor: ar_adaln
+  - link: soft_threshold       # h(.) applied to the predicted step (residual: true), not to z
+  - regularizer: rdmreg
+  - override hydra/launcher: submitit_slurm
+
+# base path to save model outputs. Checkpoints will be saved to ${ckpt_base_path}/outputs.
+ckpt_base_path: ./ # put absolute path here
+
+hydra:
+  run:
+    dir: ${ckpt_base_path}/outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}
+  sweep:
+    dir: ${ckpt_base_path}/outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}
+    subdir: ${hydra.job.num}
+  launcher:
+    submitit_folder: ${hydra.sweep.dir}/.submitit/%j
+    nodes: 1
+    tasks_per_node: 1
+    cpus_per_task: 8
+    mem_gb: 512
+    gres: "gpu:1"
+    timeout_min: 2880
+    setup: ["export DEBUGVAR=$(scontrol show hostnames $SLURM_JOB_NODELIST)",
+            export MASTER_ADDR="$(scontrol show hostnames $SLURM_JOB_NODELIST | head -n 1)",
+            "export MASTER_PORT=$(for port in $(shuf -i 30000-65500 -n 20); do if [[ $(netstat -tupln 2>&1 | grep $port | wc -l) -eq 0 ]] ; then echo $port; break; fi; done;)",]
+
+training:
+  seed: 0
+  epochs: 100
+  batch_size: 32
+  save_every_x_epoch: 1
+  reconstruct_every_x_batch: 500
+  num_reconstruct_samples: 6
+  encoder_lr: 5e-5
+  decoder_lr: 3e-4      # unused (has_decoder: False)
+  predictor_lr: 5e-5
+  mup_lr: 5e-4              # muP shared base lr at base_width; 5e-4 = ISReg's best pusht cell (InfoJEPA Way 2, w 1)
+  mup_base_width: 384       # fixed global reference width (tuned base = embed_dim); NOT the swept code dim D
+  mup_weight_decay: 0.01    # muP weight decay (AdamW, all 3 opts; held constant with width; effective decay = lr*wd, ~negligible at 2ep)
+  action_encoder_lr: 5e-5
+
+img_size: 224
+frameskip: 5
+concat_dim: 0       # irrelevant for adaln
+embed_dim: 384      # latent / projector output dim (DINO-WM-comparable)
+
+normalize_action: True
+
+# --- IS-ΔWM (adaln) settings ---
+action_conditioning: adaln
+residual: true             # z_{t+1} = z_t + h(predictor output); the regularizer acts on the step
+reg_weight: 1.0            # SWD weight on the step; sweep jointly with training.mup_lr (diagonal ridge)
+detach_target: False       # no stop-grad
+# Optional VICReg-style terms, as in train_rdmreg.yaml (both 0 => OFF). They act on z, not on the step.
+lamb_var: 0.0              # VICReg variance-floor weight (anti-collapse / balance)
+lamb_cov: 0.0              # VICReg covariance (decorrelation) weight; var+cov = full VICReg dense baseline
+var_space: u               # variance floor on pre-link "u" | post-link "z" | "both"
+target_p: 1.0              # GN_p base shape for the target: 1 -> Laplace (S_theta(Laplace) = spike-and-slab), 2 -> Gaussian
+mu: 0.0                    # target-mean shift; keep 0 for the symmetric soft-threshold step
+agg: b                     # SWD aggregation: batch as the sample axis, one distribution per step (see AGG_PATTERNS)
+theta: 0.1                 # fixed soft threshold on the step (not learned); target active fraction exp(-sqrt(2) theta) ~ 0.87
+# Optional Gaussian anti-collapse on the dense code z itself, on top of the step regularizer:
+#   + z_reg_weight * SWD(z, N(0, I))   (RDMReg with no link). 0 => off (plain IS-ΔWM).
+# 0.5 is the dense Gaussian arm's ar_adaln setting (with muP lr 1e-4).
+z_reg_weight: 0.0
+z_regularizer:
+  _target_: models.infojepa_modules.RDMReg
+  target_p: 2.0
+  num_projections: 8192
+  agg: b
+  mu: 0.0
+
+# action encoder (Embedder); emb_dim must equal embed_dim for adaln conditioning
+action_emb_dim: 384
+num_action_repeat: 1
+
+# proprio encoder (unused in adaln)
+proprio_emb_dim: 10
+num_proprio_repeat: 1
+
+num_hist: 3
+num_pred: 1 # only supports 1
+has_predictor: True
+has_decoder: False
+
+model:
+  _target_: models.visual_world_model.VWorldModel
+  image_size: ${img_size}
+  num_hist: ${num_hist}
+  num_pred: ${num_pred}
+  train_encoder: True
+  train_predictor: True
+  train_decoder: False
+
+debug: False
+
+plan_settings:
+  plan_cfg_path: null
+  planner: ['gd', 'cem']
+  goal_source: ['dset', 'random_state']
+  goal_H: [5]
+  alpha: [0.1, 1]
+
+# Optional dedicated W&B project name; null => per-env default InfoJEPA_train_<env>.
+mup: true                 # Maximal Update Parametrization (width transfer): per-param lr=mup_lr/fan_in + muP init. See models/mup.py.
+wandb_project: null

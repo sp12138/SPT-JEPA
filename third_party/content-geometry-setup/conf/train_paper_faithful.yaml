@@ -1,0 +1,33 @@
+# Reproduction of Ren et al. 2026 (arXiv 2611.35007) on PushT; the paper released no code.
+# As far as the paper specifies it: 5-block ResNet encoder with GroupNorm and GeM pooling, latent 128, predictor
+# depth 6 with a 10-number action embedding concatenated, predictor rate 5e-4 (AdamW), encoder rate 1e-4 (Adam),
+# batch 32, 50,000 updates, target attached, floor weight 100, slow channels = last 1/8 (16).
+# Written guesses: output LayerNorm on encoder and predictor; loss averaged over elements; window of 3 history
+# frames + 1; floor over all frames of the batch with 1,024 fresh directions; gate as a raw parameter.
+# Rows are selected by overrides:
+#   floor only:   residual=false
+#   full method:  residual=true +predictor.output_gate_init=0.1 +slow_weight=0.01   (or 1)
+defaults:
+  - train_residual_reconcile
+  - override encoder: resnet_gem
+  - override predictor: concat_ar
+  - _self_
+
+embed_dim: 128
+action_emb_dim: 10
+mup: false
+residual: false
+state_regularizer_kind: svreg
+z_reg_weight: 100.0
+reg_weight: 0.0
+
+training:
+  epochs: 1
+  batch_size: 32
+  encoder_lr: 1e-4
+  predictor_lr: 5e-4
+  action_encoder_lr: 5e-4
+  max_train_batches: 50000
+  save_steps: [0, 1000, 3000, 10000, 30000, 50000]
+  run_control:
+    enabled: false

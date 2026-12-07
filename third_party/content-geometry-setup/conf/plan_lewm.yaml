@@ -1,0 +1,63 @@
+defaults:
+  - _self_
+  - override hydra/launcher: submitit_slurm
+
+# Planning eval for LeWM-style (adaln) checkpoints. Env/dataset/encoder are
+# loaded from the run's saved hydra.yaml, so this config is env-agnostic — just
+# point model_name at the run dir under ${ckpt_base_path}/outputs/.
+# The objective is visual-only (adaln drops proprio, so alpha is inert here).
+
+hydra:
+  run:
+    dir: plan_outputs/${now:%Y%m%d%H%M%S}_${replace_slash:${model_name}}_gH${goal_H}
+  sweep:
+    dir: plan_outputs/${now:%Y%m%d%H%M%S}_${replace_slash:${model_name}}_gH${goal_H}
+    subdir: ${hydra.job.num}
+  launcher:
+    submitit_folder: ${hydra.sweep.dir}/.submitit/%j
+    nodes: 1
+    tasks_per_node: 1
+    cpus_per_task: 16
+    mem_gb: 256
+    gres: "gpu:1"
+    qos: null
+    timeout_min: 720
+    setup: ["export DEBUGVAR=$(scontrol show hostnames $SLURM_JOB_NODELIST)",
+            export MASTER_ADDR="$(scontrol show hostnames $SLURM_JOB_NODELIST | head -n 1)",
+            "export MASTER_PORT=$(for port in $(shuf -i 30000-65500 -n 20); do if [[ $(netstat -tupln 2>&1 | grep $port | wc -l) -eq 0 ]] ; then echo $port; break; fi; done;)",]
+
+# model to load for planning
+ckpt_base_path: ./checkpoints  # put absolute path here. Checkpoints loaded from ${ckpt_base_path}/outputs
+model_name: null
+model_epoch: latest
+checkpoint_path: null
+zero_update_control: false
+
+seed: 99
+n_evals: 50
+goal_source: 'dset'
+goal_H: 5
+n_plot_samples: 10
+
+debug_dset_init: False
+
+objective:
+  _target_: planning.objectives.create_objective_fn
+  alpha: 0            # visual-only (adaln has no proprio latent); inert for adaln
+  base: 2
+  mode: last
+
+planner:
+  _target_: planning.mpc.MPCPlanner
+  max_iter: 10  # cap MPC re-planning iters (null = unbounded = too slow)
+  n_taken_actions: 5
+  sub_planner:
+    target: planning.cem.CEMPlanner
+    horizon: 5
+    topk: 30
+    num_samples: 300
+    var_scale: 1
+    opt_steps: 30
+    eval_every: 1
+    stable_ties: false
+  name: mpc_cem
