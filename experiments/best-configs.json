@@ -20,6 +20,64 @@
       },
       "source": "dev13:/efs/prescottsun/SPT-JEPA/runs/visual_dynamics_20261209/solid/scores/w256-s31/8192/coherent-deep/",
       "boundary": "This is a PushT confirmation. The later self-occlusion variant has development results only. Hard manipulation remains unconfirmed."
+    },
+    "measured_actuator_travel_three_tasks": {
+      "recipe": "unified-physical-materials-v2, w128-s47/32768, swept; two-view contact sensors seed 31; one common image-goal controller",
+      "training_ancestry": "Scratch learning from RGB and factual motor inputs. Dynamics width 128 step 32768; site step 2048, body and dynamics of the motor step 4096, material coherence step 4096. Separate action-localisation, sensor geometry and aperture fits from physical perturbations (chart relative w80-s31-n240 step 8192 following chart step 2048, contact landmark w32-s31/8192, working span w40-s31/2048). See frozen loader for all dependencies.",
+      "protocol": "PushT goal +25, 50 native steps, replan every 25. TwoRoom strict door crossing, 100 native steps per window. MetaWorld 500 native steps, 2 simultaneous RGB cameras and a scripted goal photograph, 16 predetermined resets per task. Reward, state, action labels and task identity do not enter the learned representation or goal cost.",
+      "development": {
+        "pusht_8931_8932_8933": [
+          48,
+          46,
+          44
+        ],
+        "pusht_cases_per_panel": 50,
+        "tworoom_42": [
+          23,
+          24
+        ],
+        "metaworld_six_equal_task_panels": [
+          [
+            23,
+            48
+          ],
+          [
+            22,
+            48
+          ]
+        ]
+      },
+      "confirmation": {
+        "pusht_19032": [
+          50,
+          50
+        ],
+        "tworoom_19131_19132": [
+          [
+            47,
+            50
+          ],
+          [
+            41,
+            50
+          ]
+        ],
+        "tworoom_distinct_source_episodes": 22,
+        "metaworld_total": [
+          41,
+          96
+        ],
+        "metaworld_per_task_of_16": {
+          "bin-picking": 0,
+          "door-open": 10,
+          "drawer-open": 13,
+          "peg-insert-side": 0,
+          "pick-place": 9,
+          "push": 9
+        }
+      },
+      "source": "dev13:/efs/prescottsun/SPT-JEPA/runs/visual_dynamics_20261209/registered-physical/scores/shared/w128-s47/32768/swept/",
+      "boundary": "Independent confirmation of this composed control recipe. Short-horizon PushT goal photographs, repeated windows within TwoRoom episodes. Manipulation uses explicit contact stages and stereo calibration. No monotone improvement with width or training time. Two manipulation tasks remain unsolved."
     }
   }
 }
