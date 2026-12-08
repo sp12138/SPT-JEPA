@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "updated": "2026-12-09",
+  "scope": "Confirmed recipes on the peng-visual-dynamics research branch",
+  "research_paused": false,
+  "entries": {
+    "pusht_jointly_trained_coherent_material": {
+      "recipe": "solid_fit.py 256 31 8192 and coherence_fit.py 96 31 4096, then coherent_push.py w256-s31 8192 coherent-deep 19031 5",
+      "training_ancestry": "All sensors, material observability and dynamics from random initialization. Axis site step 2048, motor and body steps 4096. Ordinary factual RGB and commanded motors across PushT, TwoRoom and MetaWorld. No policy, action, reward or task-ID targets.",
+      "protocol": "Native PushT goal at +25, budget 50, commit 25 native steps. CEM 3 groups of 96 candidates, 18 refinements.",
+      "development": {
+        "panel": 8931,
+        "successes": 44,
+        "cases": 50
+      },
+      "confirmation": {
+        "panel": 19031,
+        "successes": 42,
+        "cases": 50
+      },
+      "source": "dev13:/efs/prescottsun/SPT-JEPA/runs/visual_dynamics_20261209/solid/scores/w256-s31/8192/coherent-deep/",
+      "boundary": "This is a PushT confirmation. The later self-occlusion variant has development results only. Hard manipulation remains unconfirmed."
+    }
+  }
+}
