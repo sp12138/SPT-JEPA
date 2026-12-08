@@ -2,6 +2,8 @@
 
 [研究结论（中文）](docs/research-findings.md) 汇总了 SPT-JEPA-decoder-free 在无 EMA 下的 PushT 规划成绩、带渲染器与 decoder-free 的对照，以及 RoboCasa Reach3D 的场景覆盖实验。
 
+[Lingjing 三个会话的实验结果](docs/lingjing-session-results.md) 收录了 Walker、PushT、OGBench、MetaWorld、LIBERO、RoboCasa 和 DROID 的实测对照，附聚合数据下载。
+
 Initialized from [sp12138/SPT](https://github.com/sp12138/SPT) at commit
 [`d43a452`](https://github.com/sp12138/SPT/commit/d43a4528a6aaaaf76f10a92a67a294d91f1996b6) on 2026-10-24.
 The original SPT baseline documentation follows.
