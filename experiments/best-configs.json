@@ -74,10 +74,36 @@
           "peg-insert-side": 0,
           "pick-place": 9,
           "push": 9
+        },
+        "additional_metaworld_transport_panel": {
+          "cases": 96,
+          "successes": 41,
+          "per_task_of_16": {
+            "bin-picking": 0,
+            "door-open": 12,
+            "drawer-open": 13,
+            "peg-insert-side": 2,
+            "pick-place": 6,
+            "push": 8
+          },
+          "source": "shared-physical/scores/w128-s47/32768/swept/robot-robot-transport-confirm-two"
+        },
+        "third_metaworld_panel": {
+          "cases": 96,
+          "successes": 38,
+          "per_task_of_16": {
+            "bin-picking": 0,
+            "door-open": 6,
+            "drawer-open": 12,
+            "peg-insert-side": 0,
+            "pick-place": 12,
+            "push": 8
+          },
+          "source": "shared-physical/scores/w128-s47/32768/swept/robot-robot-context-confirm-two"
         }
       },
       "source": "dev13:/efs/prescottsun/SPT-JEPA/runs/visual_dynamics_20261209/registered-physical/scores/shared/w128-s47/32768/swept/",
-      "boundary": "Independent confirmation of this composed control recipe. Short-horizon PushT goal photographs, repeated windows within TwoRoom episodes. Manipulation uses explicit contact stages and stereo calibration. No monotone improvement with width or training time. Two manipulation tasks remain unsolved."
+      "boundary": "Three disjoint 96-case manipulation panels, 120/288 overall, bin-picking 0/48 and peg insertion 2/48. Short-horizon PushT goals and repeated windows within TwoRoom episodes. Explicit contact stages and two camera views for the robot. Stable scaling with width or repeated training has not been established."
     }
   }
 }
