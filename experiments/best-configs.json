@@ -108,7 +108,7 @@
     "tworoom_unweighted_spatial_forecast": {
       "recipe": "proper-spatial-transport-v1/fit.py 96 31 ordinary mse 2048 800, with the stereo-meet planner from two-way-transport-plan-v1",
       "training_ancestry": "Shared, project-trained visual encoder field-broad-n384-w96-s31 at 4096 steps from random initialization. Vision is frozen for 2048 additional bidirectional spatial forecasting updates. Each sample uses observed RGB and the motor commands executed during its transition. Both directions use unweighted multiscale squared feature error.",
-      "protocol": "Strict TwoRoom with swept collisions, a valid doorway route, the goal side and a 100-native-step budget. Initial and goal photos are the planning inputs. Each of the 222 starts reported here has its goal on the other side of the dividing wall.",
+      "protocol": "Strict TwoRoom with swept collisions, a valid doorway route, the goal side and a 100-native-step budget. At each replanning step the controller sees the current RGB observation and the goal photo. Each of the 222 starts reported here has its goal on the other side of the dividing wall.",
       "development": {
         "panels": [
           42,
